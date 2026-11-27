@@ -53,3 +53,29 @@ test('最小短屏的棉纸底托与工具栏之间至少留十像素',()=>{
   assert.ok(b.w*scale>=44);
   assert.equal(b.h/b.w,1.5);
 });
+
+test('终图收官留在棋盘原位展相纸边，同步另一张照常飞向顶部计数',()=>{
+  const board=Array(16).fill(-1);
+  [0,1,4,5].forEach((i,q)=>board[i]=q);
+  [2,3,6,7].forEach((i,q)=>board[i]=4+q);
+  const state={board,hidden:[],pinned:[],queues:[[],[],[],[]]};
+  const event={type:'complete',before:state,after:{...state,board:Array(16).fill(-1)},photoIndices:[0,1],unpinnedTokens:[]};
+  const stage={event,t:.44,duration:.54,finalClear:true,heroIndex:0};
+  const {ctx,app}=scene(state,stage,false);
+  const hero=ctx.paints.find(p=>p.kind==='image'&&p.id==='photo-01');
+  const other=ctx.paints.find(p=>p.kind==='image'&&p.id==='photo-02');
+  const heroBounds=Board.bounds(app,[0,1,4,5]);
+  assert.ok(hero&&other);
+  assert.ok(Math.abs((hero.rect.x+hero.rect.w/2)-(heroBounds.x+heroBounds.w/2))<6,'终图主角应留在棋盘原位展开');
+  assert.ok(hero.rect.w>=heroBounds.w,'终图主角展开时不应缩小飞走');
+  assert.ok(other.rect.w<heroBounds.w*.7,'非主角同步完成图应继续缩向顶部计数');
+});
+
+test('四图关收回顶部牌堆空带，棋盘在可用区域居中',()=>{
+  const base={h:694,top:76,bottom:30};
+  const four=Board.layout({...base,game:{level:{photoIds:['photo-01','photo-02','photo-03','photo-04']}}});
+  const eight=Board.layout({...base,game:{level:{photoIds:Array.from({length:8},(_,i)=>'photo-0'+(i+1))}}});
+  assert.equal(four.hasDeck,false);assert.equal(eight.hasDeck,true);
+  assert.ok(four.y<eight.y,'四图关应收回顶部牌堆预留高度');
+  assert.ok(four.w>=eight.w,'四图关在短屏上应获得不小于八图关的棋盘尺寸');
+});

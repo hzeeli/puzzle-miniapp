@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const Feedback=require('../game/src/feedback');
 const Scenes=require('../game/src/scenes');
 const Board=require('../game/src/board');
+const Tutorial=require('../game/src/tutorial');
 const Journey=require('../shared/journey');
 const Rules=require('../shared/rules');
 const {CanvasRecorder,intersect}=require('./helpers/canvas-recorder.cjs');
@@ -107,4 +108,20 @@ test('结算写盘失败即使同步尚待处理也不会声称本机已保存',
   const {app,draw,words}=fixture(375,667);app.scene='result';app.storageFailed=true;app.result.notice='进度已保存，可到闯关榜补验第 4 关';
   draw();assert.ok(words().includes('进度未保存'));assert.ok(!words().some(t=>t.includes('进度已保存')));
   app.storageFailed=false;draw();assert.ok(!words().includes('进度未保存'));
+});
+
+test('四图关短屏顶部放不下时，两次真实越界仍通过底栏呈现提示并在呈现后才标记已教学',()=>{
+  const {app,c,draw,words}=fixture(375,667,1);
+  app.now=1;
+  assert.equal(Tutorial.isEdgeMove(app.game.state,0,-1),true);
+  assert.equal(Tutorial.edgeContact(app.game,app.now),false);
+  app.now=2;
+  assert.equal(Tutorial.edgeContact(app.game,app.now),true);
+  assert.equal(app.game.edgeLessonShown,undefined,'提示真正绘制前不应提前消耗教学标记');
+  assert.equal(Feedback.show(app,'edge'),true);
+  assert.equal(Feedback.placement(app,c),null);
+  draw();
+  assert.equal(app.game.edgeLessonShown,true,'底栏行内呈现后应标记已教学');
+  assert.ok(words().includes('整块需留在')&&words().includes('棋盘内'));
+  assert.equal(Tutorial.edgeContact(app.game,3),false);
 });

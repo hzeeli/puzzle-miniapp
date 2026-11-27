@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
+const Board=require('../game/src/board');
 const Result=require('../game/src/result');
 const J=require('../shared/journey');
 const {CanvasRecorder,intersect}=require('./helpers/canvas-recorder.cjs');
@@ -46,15 +47,67 @@ test('补验结算同步完成后接续首个缺少证明的关，失败或上�
   assert.ok(!s.c.paints.some(p=>p.value==='闯关进度已同步'));
 });
 
-test('减弱动态时首帧准确显示实际星数和纯手拼标记',()=>{
+test('减弱动态时首帧准确显示实际星数、单行成绩条和白边纯手拼标记',()=>{
   for(const stars of [1,2,3]){
     const s=fixture(J.buildLevel(J.storySession(1)),{stars});
     const icons=s.c.paints.filter(p=>p.id==='result-stars');
     assert.equal(icons.length,3);assert.equal(icons.filter(p=>p.source[0]===0).length,stars);
-    assert.ok(s.c.paints.some(p=>p.value==='★'.repeat(stars)+'☆'.repeat(3-stars)));
-    s.app.game.pureClear=true;s.draw();assert.ok(s.c.paints.some(p=>p.value==='清风手拼'));
+    assert.ok(s.c.paints.some(p=>p.value==='本关用时'));
+    assert.ok(s.c.paints.some(p=>p.value==='拼好照片'));
+    assert.ok(s.c.paints.some(p=>p.value==='使用步数'));
+    assert.ok(!s.c.paints.some(p=>/[★☆]{3}/.test(p.value||'')));
+    s.app.game.pureClear=true;s.draw();
+    const pure=s.c.paints.find(p=>p.value==='清风手拼');
+    const photo=s.c.paints.find(p=>p.kind==='image'&&p.id===s.app.game.level.featuredPhotoId);
+    assert.ok(pure&&photo&&pure.rect.y>=photo.rect.y+photo.rect.h-4,'清风手拼应落在底部白边且不遮挡照片主体');
     s.app.game.toolHistory=[{id:'focus',at:0}];s.draw();assert.ok(!s.c.paints.some(p=>p.value==='清风手拼'));
   }
+});
+
+test('同步文案与报错变化不引起拍立得位置跳动，轻触拍立得触发微晃且不污染按钮热区',()=>{
+  const level=J.buildLevel(J.storySession(1)),s=fixture(level,{height:694,top:76,bottom:30});
+  const base=Result.layout(s.app).photo;
+  s.app.result.syncing=true;s.draw();
+  assert.deepEqual(Result.layout(s.app).photo,base);
+  s.app.result.syncing=false;s.app.result.error='网络连接失败，成绩已经保存在本机，请恢复网络后再次同步';s.draw();
+  assert.deepEqual(Result.layout(s.app).photo,base);
+  s.app.scene='result';s.app.data.settings.reduceMotion=false;
+  assert.equal(Result.nudge(s.app,base.x+base.w/2,base.y+base.h/2),true);
+  assert.ok(s.app.resultNudge&&s.app.resultBursts.length===6);
+  let photoDrawn=false,burstAfterPhoto=0;
+  const origFill=s.c.fill.bind(s.c),origDrawImage=s.c.drawImage.bind(s.c);
+  s.c.drawImage=(img,...args)=>{if(img.id===level.featuredPhotoId)photoDrawn=true;origDrawImage(img,...args);};
+  s.c.fill=()=>{if(photoDrawn&&['#f3a79a','#fff6db','#bad8a7','#f6d583'].includes(s.c.fillStyle))burstAfterPhoto++;origFill();};
+  s.draw();
+  assert.ok(burstAfterPhoto>=6,'轻触拍立得抖落的花瓣应绘制在照片上层');
+  assert.deepEqual([...s.hits.keys()],['result-home','retry-result','next','result-rank']);
+});
+
+test('终图切场首帧与棋盘末帧的源图裁切框和目标屏幕框误差小于一逻辑像素',()=>{
+  const level=J.buildLevel(J.storySession(1));
+  const board=Array(16).fill(-1);[0,1,4,5].forEach((i,q)=>board[i]=q);
+  const state={board,hidden:[],pinned:[],queues:[[],[],[],[]],completed:[1,2,3]};
+  const after={...state,board:Array(16).fill(-1),completed:[1,2,3,0]};
+  const event={type:'complete',before:state,after,photoIndices:[0],unpinnedTokens:[]};
+  const stage={event,t:.54,duration:.54,finalClear:true,heroIndex:0};
+  const photoId=level.photoIds[0],image={id:photoId,width:512,height:768};
+  const app={h:844,top:74,bottom:24,now:2,sceneAt:2,data:{settings:{reduceMotion:false}},
+    assets:{get:id=>id===photoId?image:{id,width:512,height:768}},
+    game:{level,state:after,visual:state,stage,fusions:[],moves:[{},{}],heroPhotoId:photoId,completedByMove:1},
+    result:{stars:3,localMs:12000,error:null},hit(){}};
+  const boardCtx=new CanvasRecorder();Board.draw(app,boardCtx);
+  const fromImg=boardCtx.paints.find(p=>p.kind==='image'&&p.id===photoId);
+  app.resultTransfer={photoId,from:Board.finalCardPose(app,[0,1,4,5],1),at:2};
+  const resultCtx=new CanvasRecorder();Result.draw(app,resultCtx);
+  const toImg=resultCtx.paints.find(p=>p.kind==='image'&&p.id===photoId);
+  assert.ok(fromImg&&toImg);
+  for(const key of ['x','y','w','h']){
+    assert.ok(Math.abs(fromImg.rect[key]-toImg.rect[key])<1,`目标框 ${key} 偏差过大: ${fromImg.rect[key]} vs ${toImg.rect[key]}`);
+  }
+  for(let i=0;i<4;i++){
+    assert.ok(Math.abs(fromImg.source[i]-toImg.source[i])<1,`源裁切框[${i}] 偏差过大: ${fromImg.source[i]} vs ${toImg.source[i]}`);
+  }
+  assert.ok(resultCtx.paints.some(p=>p.value==='进入下一关'),'主 CTA 首帧即应可见');
 });
 
 test('离线上传失败仍可继续闯关，并能独立点击重试',()=>{

@@ -18,7 +18,7 @@ function show(app,level,keys,proceed){
   app.cancel();app.hits=[];
   const ids=keys.map(key=>level.photoIds[Math.floor((key==='mist'?level.hiddenTokens:level.pinnedTokens)[0]/4)]);
   app.assets.loadAll([...ids,'photo-01']).catch(()=>{});
-  app.modal={type:'mechanic-tutorial',level,keys,page:0,at:app.now,proceed};
+  app.modal={type:'mechanic-tutorial',level,keys,page:0,at:app.now,pageAt:app.now,proceed};
 }
 function beforeStart(app,level,proceed){
   const keys=mechanics(level).filter(key=>!app.data.learnedMechanics?.[key]);
@@ -39,7 +39,7 @@ function confirm(app,modal){
     app.data.learnedMechanics[key]=true;app.save();
   }
   app.hits=[];
-  if(modal.page+1<modal.keys.length){modal.page++;modal.at=app.now;return;}
+  if(modal.page+1<modal.keys.length){modal.page++;modal.pageAt=app.now;return;}
   if(modal.proceed){app.modal=null;return modal.proceed();}
   app.modal={type:'pause'};
 }
@@ -71,7 +71,10 @@ function edgeContact(game,now){
   if(game.edgeLessonShown)return false;
   const previous=game.lastEdgeContact;game.lastEdgeContact=now;
   if(previous===undefined||now-previous>3)return false;
-  game.edgeLessonShown=true;return true;
+  game.lastEdgeContact=undefined;return true;
+}
+function markEdgeShown(game){
+  if(game)game.edgeLessonShown=true;
 }
 
 function picture(c,image,x,y,w,h,r=5){
@@ -100,11 +103,11 @@ function draw(app,c,m){
   U.box(c,23,top+3,344,height,'#a9c3ab',19);
   U.box(c,23,top,344,height,'#fffdf2',19,'#b6d0b3');
   U.title(c,lesson.title,195,top+32,25,'#2b594b');
-  if(m.keys.length>1)U.text(c,(m.page+1)+' / '+m.keys.length,333,top+32,12,'#65826c','right');
+  if(m.keys.length>1)U.text(c,(m.page+1)+' / '+m.keys.length,333,top+32,13,'#58745f','right');
   const y=top+58,w=63,h=w*1.5,left=99,right=229;
   const token=(key==='mist'?m.level.hiddenTokens:m.level.pinnedTokens)[0];
   const image=app.assets.get(m.level.photoIds[Math.floor(token/4)])||app.assets.get('photo-01');
-  const quiet=app.data.settings.reduceMotion,phase=quiet?1:Math.min(1,Math.max(0,(app.now-m.at-.3)/1.45));
+  const quiet=app.data.settings.reduceMotion,phase=quiet?1:Math.min(1,Math.max(0,(app.now-(m.pageAt??m.at)-.3)/1.45));
   if(key==='mist'){
     picture(c,image,left,y,w,h);c.save();U.rounded(c,left,y,w,h,5);c.clip();
     Board.mist(c,left,y,w,h,0);c.restore();
@@ -132,4 +135,4 @@ function draw(app,c,m){
   const label=m.page+1<m.keys.length?'下一种玩法':m.proceed?'开始拼图':'返回暂停';
   U.button(c,app,'tutorial-confirm',label,76,top+258,238,44,()=>confirm(app,m),{size:18});
 }
-module.exports={beforeStart,review,draw,mechanics,pinContact,edgeContact,blockedPin,isEdgeMove};
+module.exports={beforeStart,review,draw,mechanics,pinContact,edgeContact,markEdgeShown,blockedPin,isEdgeMove};

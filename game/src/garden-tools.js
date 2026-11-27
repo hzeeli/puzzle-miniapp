@@ -3,9 +3,9 @@ const Journal=require('./journey-progress');
 const {replay,focusPhoto,TOOL_LIMITS}=require('../../shared/story-replay');
 
 const items=[
-  {id:'breeze',name:'轻风拂雾',detail:'吹散最多两张晨雾，不计步数',limit:TOOL_LIMITS.breeze,col:'#d8edca'},
-  {id:'focus',name:'露珠定位',detail:'照亮同一张图的四片，持续五秒',limit:TOOL_LIMITS.focus,col:'#d5edf3'},
-  {id:'snap',name:'花瓣归位',detail:'自动放好一组，计入一步',limit:TOOL_LIMITS.snap,col:'#f7d9d6'}
+  {id:'breeze',name:'轻风拂雾',detail:'吹散 2 片晨雾 · 不计步',limit:TOOL_LIMITS.breeze,col:'#e4f2da'},
+  {id:'focus',name:'露珠定位',detail:'照亮同图 4 片 · 持续 5 秒',limit:TOOL_LIMITS.focus,col:'#e0f1f6'},
+  {id:'snap',name:'花瓣归位',detail:'自动归位 1 组 · 计 1 步',limit:TOOL_LIMITS.snap,col:'#fae6e4'}
 ];
 function local(level){
   return level?.version===5&&level.session?.mode==='story';

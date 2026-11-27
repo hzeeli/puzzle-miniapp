@@ -64,7 +64,7 @@ test('闯关榜使用真实全局进度，未连接、补验、空榜与故障�
   s.app.rank={entries:[{nickname:'小花',rank:1,levelId:132}],ownBest:{rank:25,levelId:77},verifyLevel:78};s.draw();
   assert.ok(s.texts.some(t=>t.value==='已通 132 关'));
   assert.ok(s.texts.some(t=>t.value==='第 25 名 · 已通 77 关'));
-  assert.ok(s.texts.some(t=>t.value.includes('重新通关即可上榜')));assert.ok(s.texts.some(t=>/先获验证.*花园工具/.test(t.value)));
+  assert.ok(s.texts.some(t=>t.value.includes('重新通关即可上榜')));assert.ok(s.texts.some(t=>/连续通关数排名.*先达者居前/.test(t.value)));
   s.app.hits.find(h=>h.id==='rank-verify').fn();assert.deepEqual(s.calls.pop(),['verify',78]);
   s.app.rank.syncError='网络中断';s.draw();s.app.hits.find(h=>h.id==='rank-resync').fn();assert.deepEqual(s.calls.pop(),['rank']);
   s.app.rank.loading=true;s.draw();assert.ok(s.texts.some(t=>t.value.includes('正在读取')));

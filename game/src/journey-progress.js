@@ -19,14 +19,14 @@ function tools(data){
   return data.tools||(data.tools={...INITIAL_TOOLS});
 }
 function reward(data,index){
-  if(index%5!==0)return '';
+  if(index%5!==0)return {text:'',items:[]};
   const stock=tools(data),gifts={breeze:2,focus:2,snap:index%10===0?1:0};
-  let added=0;
+  const items=[];let added=0;
   for(const [id,quantity] of Object.entries(gifts)){
     const delta=Math.min(quantity,Math.max(0,MAX_TOOLS[id]-stock[id]));
-    stock[id]+=delta;added+=delta;
+    if(delta){stock[id]+=delta;added+=delta;items.push({id,count:delta});}
   }
-  return added?'花园工具 +'+added:'';
+  return {text:added?'花园工具 +'+added:'',items};
 }
 function record(data,game,finished){
   const session=game.level.session;
@@ -42,6 +42,10 @@ function record(data,game,finished){
     bestMs:times.length?Math.min(...times):null,
     pure:!!old?.pure||game.pureClear
   };
-  if(!old)game.rewardText=reward(data,session.index);
+  if(!old){
+    const grant=reward(data,session.index);
+    game.rewardText=grant.text;
+    if(grant.items.length)game.rewardItems=grant.items;
+  }
 }
 module.exports={highestCleared,nextStory,record,tools};

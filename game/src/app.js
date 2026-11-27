@@ -7,6 +7,7 @@ const Board=require('./board');
 const Feedback=require('./feedback');
 const Tutorial=require('./tutorial');
 const Scenes=require('./scenes');
+const Result=require('./result');
 const Progress=require('./progress');
 const Journey=require('../../shared/journey');
 const Journal=require('./journey-progress');
@@ -24,7 +25,7 @@ class App {
     this.releaseInput=platform.bindInput(this.canvas,{down:(x,y)=>this.down(x,y),move:(x,y)=>this.move(x,y),up:(x,y)=>this.up(x,y),cancel:()=>this.cancel()});
     platform.onResize(()=>this.resize());platform.onVisibility(show=>{this.visible=show;if(!show){this.cancel();this.saveRun();this.audio.pause();}else{this.audio.sync();this.lastFrame=0;}});
     platform.onReconnect(()=>this.resumeCloudSync());
-    platform.setPrivacyHandler(resolve=>{this.cancel();if(this.wechatProfileButton)this.wechatProfileButton.hide();this.modal={type:'privacy',resolve};});
+    platform.setPrivacyHandler(resolve=>{this.cancel();if(this.wechatProfileButton)this.wechatProfileButton.hide();this.openModal({type:'privacy',resolve});});
     if(migrated)this.save();
     this.lastFrame=0;this.frame=this.frame.bind(this);requestAnimationFrame(this.frame);this.boot();
     if(!platform.native)window.__gameApp=this;
@@ -63,12 +64,14 @@ class App {
     }
     return ok;
   }
+  openModal(modal){this.modal=modal?{...modal,at:this.now}:null;}
   navigate(scene){Feedback.navigate(this);this.cancel();if(this.scene==='profile'&&scene!=='profile'){
       this.wechatProfileVisit=(this.wechatProfileVisit||0)+1;
       this.wechatProfileReady=false;this.wechatProfileError=null;this.wechatProfileNeutral=false;this.wechatProfileNoticeUntil=0;
       if(this.wechatProfileButton)this.wechatProfileButton.destroy();
       this.profileNativeControl=null;
     }
+    if(scene!=='result')this.resultTransfer=null;
     this.scene=scene;this.sceneAt=this.now;this.scroll=0;this.maxScroll=0;this.modal=null;this.hits=[];}
   hit(id,x,y,w,h,fn){if(this.clip){const top=Math.max(y,this.clip.top),bottom=Math.min(y+h,this.clip.bottom);if(bottom<=top)return;y=top;h=bottom-top;}this.hits.push({id,x,y,w,h,fn});}
   findHit(x,y){return this.hits.slice().reverse().find(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h);}
@@ -296,11 +299,32 @@ class App {
     this.saveRun();this.nextStage();
   }
   useGardenTool(id){return Garden.use(this,id);}
-  nextStage(){const g=this.game;if(!g)return;if(!g.stages.length){g.stage=null;g.visual=g.state;if(Rules.isSolved(g.state))this.completeLevel();return;}const event=g.stages.shift();g.visual=event.before;const duration={move:.18,reveal:.34,complete:.88,fall:.2,refill:.40}[event.type]||.12;g.stage={event,t:0,duration};
+  nextStage(){const g=this.game;if(!g)return;if(!g.stages.length){g.stage=null;g.visual=g.state;if(Rules.isSolved(g.state))this.completeLevel();return;}const event=g.stages.shift();g.visual=event.before;const quiet=!!this.data?.settings?.reduceMotion;
+    const finalClear=event.type==='complete'&&!g.stages.length&&Rules.isSolved(event.after);
+    const durations=quiet?{move:.12,reveal:.18,complete:.26,fall:.14,refill:.22}:{move:.16,reveal:.32,complete:finalClear?.54:.64,fall:.18,refill:.36};
+    const stage={event,t:0,duration:durations[event.type]||.12};
+    if(finalClear){
+      const featured=g.level.photoIds.indexOf(g.level.featuredPhotoId);
+      const heroIndex=event.photoIndices.includes(featured)?featured:event.photoIndices[event.photoIndices.length-1];
+      stage.finalClear=true;stage.heroIndex=heroIndex;
+    }
+    g.stage=stage;
     if(event.type==='reveal')this.audio.play('reveal');
     if(event.type==='complete'){if(event.unpinnedTokens?.length)this.audio.play('unpin');g.completedByMove+=event.photoIndices.length;this.audio.play(g.completedByMove>=3?'combo-3':g.completedByMove===2?'combo-2':'complete');if(this.data.settings.haptic)platform.vibrate();}
   }
-  landed(stage){const g=this.game;g.visual=stage.event.after;if(stage.event.type==='move'){
+  landed(stage){const g=this.game;g.visual=stage.event.after;
+    if(stage.event.type==='complete'){
+      g.counterBump={at:this.now,delta:stage.event.photoIndices.length};
+      if(stage.finalClear){
+        const heroId=g.level.photoIds[stage.heroIndex];
+        const heroIndices=Rules.groups(stage.event.before.board,stage.event.before.hidden).find(indices=>indices.length===4&&Math.floor(stage.event.before.board[indices[0]]/4)===stage.heroIndex);
+        g.heroPhotoId=heroId;
+        if(!this.data?.settings?.reduceMotion&&heroIndices){
+          this.resultTransfer={photoId:heroId,from:Board.finalCardPose(this,heroIndices,1),at:this.now};
+        }
+      }
+    }
+    if(stage.event.type==='move'){
     const beforeSizes=new Map();Rules.groups(stage.event.before.board,stage.event.before.hidden).forEach(group=>group.forEach(i=>beforeSizes.set(stage.event.before.board[i],group.length)));
     const groups=Rules.groups(stage.event.after.board,stage.event.after.hidden).filter(group=>group.length>1&&group.some(i=>beforeSizes.get(stage.event.after.board[i])<group.length));
     if(groups.length&&!groups.some(group=>group.length===4)){g.fusions=groups.map(group=>({tokens:group.map(i=>stage.event.after.board[i]),t:0}));this.audio.play('merge');if(this.data.settings.haptic)platform.vibrate();}
@@ -435,7 +459,7 @@ class App {
     if(this.game.state.moves>=Rules.MAX_MOVES){Feedback.show(this,'move-limit');return;}
     const result=this.getHint();if(result)this.game.hint=result;else Feedback.show(this,'no-hint');
   }
-  down(px,py){const x=px/this.scale,y=py/this.scale;this.audio.unlock();const hit=this.findHit(x,y);this.pointer={sx:x,sy:y,x,y,hit,moved:false,scroll:this.scroll};this.pressed=hit?hit.id:null;if(hit||this.modal||this.scene!=='game'||this.game.stage)return;const from=Board.cell(this,x,y);if(from<0||this.game.visual.board[from]<0)return;const state=this.game.visual,group=Rules.groups(state.board,state.hidden).find(g=>g.includes(from));
+  down(px,py){const x=px/this.scale,y=py/this.scale;this.audio.unlock();const hit=this.findHit(x,y);this.pointer={sx:x,sy:y,x,y,hit,moved:false,scroll:this.scroll};this.pressed=hit?hit.id:null;if(!hit&&!this.modal&&this.scene==='result'&&Result.nudge(this,x,y)){this.audio.play('tap');return;}if(hit||this.modal||this.scene!=='game'||this.game.stage)return;const from=Board.cell(this,x,y);if(from<0||this.game.visual.board[from]<0)return;const state=this.game.visual,group=Rules.groups(state.board,state.hidden).find(g=>g.includes(from));
     const pin=group.map(i=>state.board[i]).find(token=>state.pinned?.includes(token));
     if(pin!==undefined){this.blockedPin(pin);return;}
     this.audio.play('pickup');this.game.drag={from,sx:x,sy:y,x,y,active:false,group};}

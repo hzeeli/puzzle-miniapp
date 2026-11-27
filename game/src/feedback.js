@@ -120,6 +120,7 @@ function draw(app,c){
   if(t.tone==='info'&&app.game?.drag?.active&&age>=.8)t.until=Math.min(t.until,app.now+.25);
   const r=placement(app,c);
   if(!r)return;
+  if(t.key==='edge'&&app.game)app.game.edgeLessonShown=true;
   const quiet=app.data.settings?.reduceMotion,remaining=t.until-app.now;
   const entry=Math.min(1,age/(quiet?0.1:0.18)),exit=Math.min(1,remaining/(quiet?0.1:0.16));
   const dy=quiet?0:-8*(1-entry)**3-4*(1-exit)**3,style=themes[t.tone];
