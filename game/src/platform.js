@@ -72,6 +72,10 @@ async function callCloud(action,payload) {
   if(!response.result||!response.result.ok){const error=response.result&&response.result.error;const e=new Error(error&&error.message||'服务暂时不可用');e.code=error&&error.code||'SERVER_ERROR';e.retryable=!!(error&&error.retryable);throw e;}
   return response.result.data;
 }
+function hasPrivacyConsent(){
+  if(!native||!wx.getPrivacySetting)return Promise.resolve(false);
+  return new Promise(resolve=>wx.getPrivacySetting({success:r=>resolve(r.needAuthorization===false),fail:()=>resolve(false)})).catch(()=>false);
+}
 function setPrivacyHandler(fn) {
   privacyHandler=fn;
   if(native&&wx.onNeedPrivacyAuthorization)wx.onNeedPrivacyAuthorization(resolve=>{const request=privacyRequest;resolve({event:'exposureAuthorization'});privacyHandler(answer=>{if(request)request.accepted=answer===true;resolve({event:answer?'agree':'disagree'});});});
@@ -98,13 +102,15 @@ function userInfoFailure(result) {
   if(Number.isInteger(errno))error.errno=errno;
   return error;
 }
-async function prepareWechatUserInfo() {
+async function prepareWechatUserInfo(current=()=>true) {
   if(!native||!wx.createUserInfoButton||!wx.getSetting||!wx.getUserInfo||!wx.login)throw new Error('请在支持此功能的微信版本中获取头像昵称');
   initializeCloud();
   const validSession=wx.checkSession?await new Promise(resolve=>wx.checkSession({success:()=>resolve(true),fail:()=>resolve(false)})):false;
+  if(!current())return null;
   if(!validSession)await new Promise((resolve,reject)=>wx.login({success:res=>res.code?resolve():reject(new Error('微信登录状态暂未就绪，请重试')),fail:()=>reject(new Error('微信登录状态暂未就绪，请重试'))}));
+  if(!current())return null;
   const setting=await new Promise((resolve,reject)=>wx.getSetting({success:resolve,fail:()=>reject(new Error('暂时无法读取微信授权状态，请重试'))}));
-  if(!setting.authSetting||setting.authSetting['scope.userInfo']!==true)return null;
+  if(!current()||!setting.authSetting||setting.authSetting['scope.userInfo']!==true)return null;
   return new Promise((resolve,reject)=>wx.getUserInfo({withCredentials:true,lang:'zh_CN',success:res=>{
     if(typeof res.cloudID==='string'&&res.cloudID)resolve({cloudID:res.cloudID});else reject(new Error('微信资料凭证暂未就绪，请重新获取'));
   },fail:error=>reject(userInfoFailure(error))}));
@@ -122,4 +128,4 @@ function createAudio(src,volume,loop=false) {
   if(native){const a=wx.createInnerAudioContext();a.src=src;a.volume=volume;a.loop=loop;return a;}
   const a=new Audio(src);a.volume=volume;a.loop=loop;return {play:()=>a.play().catch(()=>{}),stop:()=>{a.pause();a.currentTime=0;},pause:()=>a.pause(),destroy:()=>{a.pause();a.src='';}};
 }
-module.exports={native,windowInfo,createCanvas,loadImage,read,write,bindInput,onResize,onVisibility,onReconnect,vibrate,callCloud,cloudReady,setPrivacyHandler,authorizePrivacy,openPrivacy,userInfoFailure,prepareWechatUserInfo,createWechatUserInfoButton,isWechatAvatarUrl,createAudio};
+module.exports={native,windowInfo,createCanvas,loadImage,read,write,bindInput,onResize,onVisibility,onReconnect,vibrate,callCloud,cloudReady,setPrivacyHandler,hasPrivacyConsent,authorizePrivacy,openPrivacy,userInfoFailure,prepareWechatUserInfo,createWechatUserInfoButton,isWechatAvatarUrl,createAudio};

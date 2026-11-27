@@ -203,7 +203,7 @@ wx.cloud.callFunction({ name: 'gameApi', data: { action, payload } })
 
 ### 客户端微信资料流程
 
-我的页面调用 `app.prepareWechatProfile()`：先检查本游戏数据说明和平台隐私授权，再初始化云开发、检查微信登录态并在需要时调用 `wx.login`。这里的登录仅为 `withCredentials:true` 的用户信息接口准备有效会话，不自建登录凭据，不保存或上传 session_key。
+打开「我的花园」时直接展示本机保存的公开资料。玩家点「使用微信头像昵称」或「更新微信头像昵称」后才调用 `app.prepareWechatProfile()`，检查数据说明、平台隐私授权与微信登录态，必要时调用 `wx.login`。冷启动时已授权玩家的闯关进度同步独立运行。
 
 若已授权 scope.userInfo，调用 `wx.getUserInfo` 取得新的 CloudID 并同步；未授权时设置 `wechatProfileReady:true`，由界面创建官方 `wx.createUserInfoButton` 覆盖层。首次授权不能以 `wx.authorize({scope:'scope.userInfo'})` 代替按钮，也不使用小程序 WXML 的 chooseAvatar/nickname 组件。[官方小游戏用户信息指南](https://developers.weixin.qq.com/minigame/dev/guide/open-ability/user-info.html)
 

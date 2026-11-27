@@ -4,7 +4,8 @@ const Rules=require('../../shared/rules');
 const Assets=require('./assets');
 const AudioManager=require('./audio');
 const Board=require('./board');
-const U=require('./ui');
+const Feedback=require('./feedback');
+const Tutorial=require('./tutorial');
 const Scenes=require('./scenes');
 const Progress=require('./progress');
 const Journey=require('../../shared/journey');
@@ -15,6 +16,7 @@ class App {
     this.canvas=platform.createCanvas();this.ctx=this.canvas.getContext('2d');this.assets=new Assets();
     const saved=platform.read(),migrated=saved.schemaVersion!==3;
     this.data=Progress.migrate(saved);
+    this.deleteState=this.data.pendingAccountDeletion||null;this.storageFailed=false;
     this.data.profile=this.data.profile||{nickname:'拼图旅人',nicknameId:'traveler',avatarId:'sunflower'};
     this.audio=new AudioManager(this.data.settings);this.scene='loading';this.loading={label:'准备一段美好时光',progress:0};this.modal=null;this.toast=null;
     this.accountEpoch=0;this.deleting=false;this.pendingSync=null;this.cloudConnection=null;this.profile=null;this.cloudStatus='local';this.game=null;this.hits=[];this.pressed=null;this.scroll=0;this.maxScroll=0;this.visible=true;this.now=0;this.rank={entries:[],ownBest:null,loading:false,error:null};this.resize();
@@ -37,22 +39,55 @@ class App {
     }catch(error){this.scene='error';this.error=error.message;}
   }
   async resumeCloudSync(){
-    if(this.deleting||this.data.consent!==config.consentVersion||!platform.cloudReady())return;
+    if(this.deleting||this.deleteState||this.data.consent!==config.consentVersion||!platform.cloudReady())return;
     const epoch=this.accountEpoch;
-    if(!this.profile&&!(await this.connectCloud()))return;
+    if(!this.profile){
+      if(this.data.consentNoticeVersion!==config.consentVersion||!(await platform.hasPrivacyConsent()))return;
+      if(epoch!==this.accountEpoch||!(await this.connectCloud({background:true})))return;
+    }
     if(epoch!==this.accountEpoch)return;
-    try{await this.flushProofs();}catch(error){if(epoch===this.accountEpoch)this.notify(error.message);}
+    try{await this.flushProofs();}catch(error){if(epoch===this.accountEpoch)this.cloudError=error.message;}
   }
-  save(){if(!platform.write(this.data))this.notify('本机存储空间不足，进度暂未保存');}
-  notify(text){this.toast={text,until:this.now+3};}
-  navigate(scene){this.cancel();this.scene=scene;this.sceneAt=this.now;this.scroll=0;this.maxScroll=0;this.modal=null;this.hits=[];if(scene==='profile'&&platform.native&&this.data.consentNoticeVersion===config.consentVersion)this.prepareWechatProfile();}
+  save({quiet=false,settlement=false}={}){
+    const ok=platform.write(this.data);
+    this.storageFailed=!ok;
+    if(ok){
+      Feedback.clear(this,'save-failed');
+      Feedback.clear(this,'bad-run-save-failed');
+      if(this.deleteState==='local-failed'){this.deleteState=null;Feedback.clear(this,'delete-local-failed');}
+    }else if(!quiet){
+      const g=this.scene==='game'||this.scene==='result'?this.game:null;
+      if(!g||settlement||(g.saveWarnings||0)<2){
+        if(Feedback.show(this,'save-failed',{force:settlement})&&g)g.saveWarnings=(g.saveWarnings||0)+1;
+      }
+    }
+    return ok;
+  }
+  navigate(scene){Feedback.navigate(this);this.cancel();if(this.scene==='profile'&&scene!=='profile'){
+      this.wechatProfileVisit=(this.wechatProfileVisit||0)+1;
+      this.wechatProfileReady=false;this.wechatProfileError=null;this.wechatProfileNeutral=false;this.wechatProfileNoticeUntil=0;
+      if(this.wechatProfileButton)this.wechatProfileButton.destroy();
+      this.profileNativeControl=null;
+    }
+    this.scene=scene;this.sceneAt=this.now;this.scroll=0;this.maxScroll=0;this.modal=null;this.hits=[];}
   hit(id,x,y,w,h,fn){if(this.clip){const top=Math.max(y,this.clip.top),bottom=Math.min(y+h,this.clip.bottom);if(bottom<=top)return;y=top;h=bottom-top;}this.hits.push({id,x,y,w,h,fn});}
   findHit(x,y){return this.hits.slice().reverse().find(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h);}
-  connectCloud(){
+  connectCloud({background=false}={}){
     if(!platform.cloudReady()){this.cloudError='请在微信中打开闯关榜';return Promise.resolve(false);}
-    if(this.deleting)return Promise.resolve(false);if(this.cloudConnection)return this.cloudConnection.promise;
-    const epoch=this.accountEpoch,profileAtStart=this.profile,operation={};this.cloudConnection=operation;this.cloudStatus='loading';
-    operation.promise=(async()=>{try{await platform.authorizePrivacy(this.data.consentNoticeVersion!==config.consentVersion);if(epoch!==this.accountEpoch)return false;this.data.consent=config.consentVersion;this.data.consentNoticeVersion=config.consentVersion;this.save();
+    if(this.deleting)return Promise.resolve(false);
+    const epoch=this.accountEpoch;
+    if(this.cloudConnection){
+      const pending=this.cloudConnection;
+      if(pending.background&&!background)return pending.promise.then(()=>epoch===this.accountEpoch&&this.connectCloud());
+      return pending.promise;
+    }
+    const profileAtStart=this.profile,operation={background};this.cloudConnection=operation;this.cloudStatus='loading';
+    operation.promise=(async()=>{try{
+      if(!background){
+        await platform.authorizePrivacy(this.data.consentNoticeVersion!==config.consentVersion);
+        if(epoch!==this.accountEpoch)return false;
+        this.data.consent=config.consentVersion;this.data.consentNoticeVersion=config.consentVersion;this.save();
+      }
       const result=await platform.callCloud('storyBootstrap',{consentVersion:config.consentVersion});
       if(epoch!==this.accountEpoch)return false;
       if(result.rankingVersion!==1||!result.publicProfile?.id)throw new Error('闯关榜服务尚未就绪，请稍后重试');
@@ -61,59 +96,92 @@ class App {
       if(this.data.rankAccount?.playerId!==playerId)this.data.rankAccount={playerId,highestLevel:0};
       this.acceptCloudLevel(result.highestLevel);
       this.cloudError=null;this.cloudStatus='ready';this.data.profile=this.profile;this.save();return true;
-    }catch(error){if(epoch===this.accountEpoch){this.cloudError=error.message;this.cloudStatus='error';if(error.code==='PRIVACY_NOT_AUTHORIZED'){this.profile=null;delete this.data.consent;delete this.data.consentNoticeVersion;this.save();}this.notify(error.message);}return false;}
+    }catch(error){if(epoch===this.accountEpoch){this.cloudError=error.message;this.cloudStatus='error';if(error.code==='PRIVACY_NOT_AUTHORIZED'){this.profile=null;delete this.data.consent;delete this.data.consentNoticeVersion;this.save();}}return false;}
     finally{if(this.cloudConnection===operation)this.cloudConnection=null;}})();return operation.promise;
   }
   async openPrivacy(){
     const modal=this.modal;if(modal&&modal.privacyOpening)return false;
     if(modal){modal.privacyOpening=true;modal.privacyError=null;}
     try{await platform.openPrivacy();return true;}
-    catch(error){if(this.modal===modal){if(modal)modal.privacyError=error.message;this.notify(error.message);}return false;}
+    catch(error){if(modal&&this.modal===modal)modal.privacyError=error.message;return false;}
     finally{if(modal)modal.privacyOpening=false;}
   }
   async prepareWechatProfile(){
-    if(this.wechatProfileLoading||this.deleting)return false;const epoch=this.accountEpoch;
+    if(this.wechatProfileLoading||this.deleting)return false;
+    const epoch=this.accountEpoch,visit=this.wechatProfileVisit;
+    const current=()=>epoch===this.accountEpoch&&visit===this.wechatProfileVisit;
     this.wechatProfileLoading=true;this.wechatProfileReady=false;this.wechatProfileError=null;
+    this.wechatProfileNeutral=false;this.wechatProfileNoticeUntil=0;
     try{
-      if(!(await this.connectCloud()))throw new Error('云档案尚未连接，仍可在本地游玩');
-      if(epoch!==this.accountEpoch)return false;
-      const info=await platform.prepareWechatUserInfo();if(epoch!==this.accountEpoch)return false;
-      if(info)return await this.storeWechatProfile(info.cloudID,epoch);
+      const connected=await this.connectCloud();
+      if(!current())return false;
+      if(!connected)throw new Error(this.cloudError||'云档案尚未连接，仍可在本地游玩');
+      const info=await platform.prepareWechatUserInfo(current);
+      if(!current())return false;
+      if(info)return await this.storeWechatProfile(info.cloudID,epoch,visit);
       this.wechatProfileReady=true;return true;
-    }catch(error){if(epoch===this.accountEpoch){this.wechatProfileError=error.message;this.notify(error.message);}return false;}
-    finally{if(epoch===this.accountEpoch)this.wechatProfileLoading=false;}
+    }catch(error){
+      if(current()){
+        this.wechatProfileNeutral=error.code==='WECHAT_USERINFO_NOT_AUTHORIZED';
+        this.wechatProfileError=error.message;
+      }
+      return false;
+    }finally{if(epoch===this.accountEpoch)this.wechatProfileLoading=false;}
   }
   async syncWechatProfile(result){
     if(this.wechatProfileLoading||this.deleting||!this.profile)return false;
-    if(!result||(result.errMsg&&!result.errMsg.includes(':ok'))){this.wechatProfileReady=false;this.wechatProfileError=platform.userInfoFailure(result).message;this.notify(this.wechatProfileError);return false;}
-    const epoch=this.accountEpoch;this.wechatProfileLoading=true;this.wechatProfileError=null;
+    const epoch=this.accountEpoch,visit=this.wechatProfileVisit;
+    const current=()=>epoch===this.accountEpoch&&visit===this.wechatProfileVisit;
+    this.wechatProfileLoading=true;this.wechatProfileReady=false;this.wechatProfileError=null;
+    this.wechatProfileNeutral=false;this.wechatProfileNoticeUntil=0;
     try{
+      if(!result||(result.errMsg&&!result.errMsg.includes(':ok')))throw platform.userInfoFailure(result);
       let cloudID=result.cloudID;
       if(typeof cloudID!=='string'||!cloudID){
         if(!result.errMsg||!result.errMsg.includes(':ok'))throw new Error('微信未返回资料凭证，请重新获取');
-        const info=await platform.prepareWechatUserInfo();if(epoch!==this.accountEpoch)return false;
-        cloudID=info&&info.cloudID;if(typeof cloudID!=='string'||!cloudID)throw new Error('微信未返回资料凭证，请重新获取');
+        const info=await platform.prepareWechatUserInfo(current);
+        if(!current())return false;
+        cloudID=info&&info.cloudID;
+        if(typeof cloudID!=='string'||!cloudID)throw new Error('微信未返回资料凭证，请重新获取');
       }
-      return await this.storeWechatProfile(cloudID,epoch);
-    }
-    catch(error){if(epoch===this.accountEpoch){this.wechatProfileReady=false;this.wechatProfileError=error.message;this.notify(error.message);}return false;}
-    finally{if(epoch===this.accountEpoch)this.wechatProfileLoading=false;}
+      return await this.storeWechatProfile(cloudID,epoch,visit);
+    }catch(error){
+      if(current()){
+        this.wechatProfileNeutral=error.code==='WECHAT_USERINFO_NOT_AUTHORIZED';
+        this.wechatProfileError=error.message;
+      }
+      return false;
+    }finally{if(epoch===this.accountEpoch)this.wechatProfileLoading=false;}
   }
-  async storeWechatProfile(cloudID,epoch){
-    const result=await platform.callCloud('syncWechatProfile',{cloudID});if(epoch!==this.accountEpoch)return false;
-    const profile=result.publicProfile;this.profile=profile;this.data.profile=profile;this.wechatProfileReady=false;
-    if(this.wechatProfileButton)this.wechatProfileButton.destroy();
-    if(this.avatarImages&&profile.avatarUrl)this.avatarImages.delete(profile.avatarUrl);
-    if(this.rank&&this.rank.entries)this.rank.entries=this.rank.entries.map(entry=>entry.id===profile.id?{...entry,...profile}:entry);
-    this.save();this.avatarFor(profile);this.notify('微信头像昵称已同步');return true;
+  async storeWechatProfile(cloudID,epoch,visit){
+    const result=await platform.callCloud('syncWechatProfile',{cloudID});
+    if(epoch!==this.accountEpoch)return false;
+    // 云端已确认的更新在离页后仍要落盘，确认提示只属于发起操作的页面。
+    const profile=result.publicProfile;this.profile=profile;this.data.profile=profile;
+    if(this.rank?.entries)this.rank.entries=this.rank.entries.map(entry=>entry.id===profile.id?{...entry,...profile}:entry);
+    this.save();
+    if(visit===this.wechatProfileVisit&&this.scene==='profile'){
+      if(this.wechatProfileButton)this.wechatProfileButton.destroy();
+      this.wechatProfileNoticeUntil=this.now+2.5;
+    }
+    return true;
   }
   createWechatProfileButton(rect){
     if(!this.wechatProfileReady||this.wechatProfileLoading||this.deleting||this.modal)return null;
-    if(this.wechatProfileButton)this.wechatProfileButton.destroy();const epoch=this.accountEpoch;
+    if(this.wechatProfileButton)this.wechatProfileButton.destroy();
+    const epoch=this.accountEpoch,visit=this.wechatProfileVisit;
     const pixels=value=>({x:value.x*this.scale,y:value.y*this.scale,w:value.w*this.scale,h:value.h*this.scale});
-    let native;try{native=platform.createWechatUserInfoButton(pixels(rect),result=>{if(epoch===this.accountEpoch)this.syncWechatProfile(result);});}
-    catch(error){this.wechatProfileReady=false;this.wechatProfileError=error.message;this.notify(error.message);return null;}
-    const button={show:()=>native.show(),hide:()=>native.hide(),setRect:value=>native.setRect(pixels(value)),destroy:()=>{native.destroy();if(this.wechatProfileButton===button)this.wechatProfileButton=null;}};
+    let native,button;
+    try{
+      native=platform.createWechatUserInfoButton(pixels(rect),result=>{
+        if(this.wechatProfileButton===button&&button&&this.wechatProfileReady&&!this.modal&&
+            epoch===this.accountEpoch&&visit===this.wechatProfileVisit)this.syncWechatProfile(result);
+      });
+    }catch(error){
+      this.wechatProfileReady=false;this.wechatProfileNeutral=false;this.wechatProfileError=error.message;return null;
+    }
+    button={show:()=>native.show(),hide:()=>native.hide(),setRect:value=>native.setRect(pixels(value)),
+      destroy:()=>{native.destroy();if(this.wechatProfileButton===button)this.wechatProfileButton=null;}};
     this.wechatProfileButton=button;return button;
   }
   avatarFor(profile){
@@ -126,9 +194,9 @@ class App {
     return null;
   }
   previewLevel(level){
-    this.selectedLevel=level;this.navigate('level-intro');
+    this.selectedLevel=level;this.previewError=false;this.navigate('level-intro');
     this.assets.loadAll(level.photoIds).catch(()=>{
-      if(this.selectedLevel===level&&this.scene==='level-intro')this.notify('图片暂未下载，开始时将重试');
+      if(this.selectedLevel===level&&this.scene==='level-intro')this.previewError=true;
     });
   }
   openSession(session){
@@ -164,10 +232,11 @@ class App {
   }
   clearBadRun(verifying){
     if(verifying)delete this.data.rankVerification;else if(this.data.journeyRuns)delete this.data.journeyRuns.story;
-    this.save();this.navigate('home');this.notify('这一局的记录无法恢复，可以重新开始本关');
+    const saved=this.save({quiet:true});Feedback.show(this,saved?'bad-run':'bad-run-save-failed');this.navigate('home');
   }
   async startLevel(level,verifying=false,saved=null,restored=null){
     if(!level||level.session?.mode!=='story'||this.starting||this.deleting)return;
+    if(!saved&&Tutorial.beforeStart(this,level,()=>this.startLevel(level,verifying)))return;
     this.starting=true;
     const epoch=this.accountEpoch;
     this.navigate('loading');this.loading={label:'正在铺开拼图',progress:0};
@@ -204,7 +273,23 @@ class App {
     }
     this.save();
   }
-  playMove(from,to){const g=this.game;const result=Rules.applyMove(g.state,from,to);if(!result.ok){if(result.reason==='PINNED_BLOCKED')this.audio.play('pin-locked');this.notify(result.reason==='PINNED_BLOCKED'?'这里有雏菊花扣，先拼好扣住的照片':result.reason==='TOO_MANY_MOVES'?'本局操作次数已达上限，请重新挑战':result.reason==='OUT_OF_BOUNDS'?'整块需要放在棋盘内':'这里放不下，换个位置试试');return;}this.audio.play('drop');g.moves.push({from,to});this.presentTurn(result);}
+  blockedPin(token){
+    this.audio.play('pin-locked');
+    if(Tutorial.pinContact(this.game,token,this.now))Feedback.show(this,'pin');
+  }
+  edgeMove(from,to){
+    if(Tutorial.isEdgeMove(this.game.state,from,to)&&Tutorial.edgeContact(this.game,this.now))Feedback.show(this,'edge');
+  }
+  playMove(from,to){
+    const g=this.game,result=Rules.applyMove(g.state,from,to);
+    if(!result.ok){
+      if(result.reason==='PINNED_BLOCKED')this.blockedPin(Tutorial.blockedPin(g.state,from,to));
+      else if(result.reason==='TOO_MANY_MOVES')Feedback.show(this,'move-limit');
+      else this.edgeMove(from,to);
+      return;
+    }
+    this.audio.play('drop');g.moves.push({from,to});this.presentTurn(result);
+  }
   presentTurn(result){
     const g=this.game;
     g.state=result.state;g.hint=null;g.completedByMove=0;g.stages=result.events.slice();
@@ -224,9 +309,9 @@ class App {
     if(this.scene==='result')return;
     const g=this.game;this.saveRun();this.audio.play('win');g.persisted=true;
     if(g.verifying)delete this.data.rankVerification;else delete this.data.journeyRuns.story;
-    this.save();this.result={localMs:this.elapsed(),stars:g.stars||0,syncing:false,cloud:null,error:null,notice:'进度已保存在本机'};
+    const stored=this.save({settlement:true});this.result={localMs:this.elapsed(),stars:g.stars||0,syncing:false,cloud:null,error:null,notice:stored?'进度已保存在本机':null};
     this.navigate('result');
-    if(this.data.consent===config.consentVersion&&platform.cloudReady())await this.syncResult();
+    if(!this.deleteState&&this.data.consent===config.consentVersion&&platform.cloudReady())await this.syncResult();
   }
   verifiedLevel(){return this.data.rankAccount?.highestLevel||0;}
   proofFor(level){
@@ -305,26 +390,61 @@ class App {
     }catch(error){if(this.rank===current&&epoch===this.accountEpoch)current.error=error.message;}
     finally{current.loading=false;}
   }
+  retryLocalDelete(){
+    if(this.deleteState!=='local-failed')return false;
+    const ok=this.save({quiet:true});
+    Feedback.show(this,ok?'deleted':'delete-local-failed',{force:true,carry:false});
+    return ok;
+  }
   async deleteAccount(){
-    if(this.deleting)return false;this.deleting=true;this.modal=null;const epoch=++this.accountEpoch;
-    this.cloudConnection=null;this.cloudStatus=this.profile?'ready':'local';this.wechatProfileLoading=false;this.wechatProfileReady=false;this.wechatProfileError=null;this.pendingSync=null;this.starting=false;
-    if(this.result)this.result.syncing=false;if(this.wechatProfileButton){this.wechatProfileButton.destroy();this.wechatProfileButton=null;}if(this.avatarImages)this.avatarImages.clear();
-    try{await platform.callCloud('deleteAccount',{confirm:true});if(this.accountEpoch!==epoch)return false;this.game=null;this.result=null;this.profile=null;this.cloudStatus='local';this.rank={entries:[],ownBest:null,loading:false,error:null};this.data=Progress.migrate({settings:this.data.settings,profile:{nickname:'拼图旅人',avatarId:'sunflower',avatarUrl:'',profileSource:'guest'}});this.save();this.navigate('home');this.notify('云端账号与成绩已清除');return true;}
-    catch(error){if(this.accountEpoch===epoch)this.notify(error.message);return false;}
-    finally{this.deleting=false;}
+    if(this.deleting)return false;
+    this.deleting=true;this.modal=null;
+    const previous=this.deleteState,epoch=++this.accountEpoch;
+    // 即使云端回执丢失，重启也不要在后台自动重建刚删除的档案。
+    this.data.pendingAccountDeletion='unknown';
+    this.save({quiet:true});
+    this.cloudConnection=null;this.cloudStatus=this.profile?'ready':'local';this.pendingSync=null;this.starting=false;
+    this.wechatProfileLoading=false;this.wechatProfileReady=false;this.wechatProfileError=null;this.wechatProfileNoticeUntil=0;this.wechatProfileNeutral=false;
+    if(this.result)this.result.syncing=false;
+    if(this.wechatProfileButton)this.wechatProfileButton.destroy();
+    this.wechatProfileButton=null;this.profileNativeControl=null;
+    if(this.avatarImages)this.avatarImages.clear();
+    try{
+      const answer=await platform.callCloud('deleteAccount',{confirm:true});
+      if(this.accountEpoch!==epoch)return false;
+      if(answer?.deleted!==true)throw new Error('未取得删除回执');
+      this.game=null;this.result=null;this.profile=null;this.cloudError=null;this.cloudStatus='local';
+      this.rank={entries:[],ownBest:null,loading:false,error:null};
+      this.data=Progress.migrate({settings:this.data.settings,profile:{nickname:'拼图旅人',avatarId:'sunflower',avatarUrl:'',profileSource:'guest'}});
+      const ok=this.save({quiet:true});
+      this.deleteState=ok?null:'local-failed';
+      Feedback.show(this,ok?'deleted':'delete-local-failed',{force:true});this.navigate('home');
+      return ok;
+    }catch(error){
+      if(this.accountEpoch===epoch){
+        const rejected=['CONFIRM_REQUIRED','NOT_AUTHENTICATED','CONSENT_REQUIRED'].includes(error.code);
+        this.deleteState=rejected&&previous!=='unknown'?'rejected':'unknown';
+        this.data.pendingAccountDeletion=this.deleteState;this.save();
+      }
+      return false;
+    }finally{this.deleting=false;}
   }
   getHint(){const g=this.game;if(!g)return null;if(Rules.findHint)return Rules.findHint(g.state);const solution=g.level.referenceSolution;if(solution&&g.moves.every((m,i)=>solution[i]&&m.from===solution[i].from&&m.to===solution[i].to))return solution[g.moves.length]||null;return null;}
-  hint(){const result=this.getHint();if(result)this.game.hint=result;else this.notify('暂未找到提示');}
+  hint(){
+    if(!this.game||this.game.stage)return;
+    if(this.game.state.moves>=Rules.MAX_MOVES){Feedback.show(this,'move-limit');return;}
+    const result=this.getHint();if(result)this.game.hint=result;else Feedback.show(this,'no-hint');
+  }
   down(px,py){const x=px/this.scale,y=py/this.scale;this.audio.unlock();const hit=this.findHit(x,y);this.pointer={sx:x,sy:y,x,y,hit,moved:false,scroll:this.scroll};this.pressed=hit?hit.id:null;if(hit||this.modal||this.scene!=='game'||this.game.stage)return;const from=Board.cell(this,x,y);if(from<0||this.game.visual.board[from]<0)return;const state=this.game.visual,group=Rules.groups(state.board,state.hidden).find(g=>g.includes(from));
     const pin=group.map(i=>state.board[i]).find(token=>state.pinned?.includes(token));
-    if(pin!==undefined){this.game.pinBlocked={token:pin,at:this.now};this.audio.play('pin-locked');this.notify('这角被雏菊扣住啦，拼好照片就会松开');return;}
+    if(pin!==undefined){this.blockedPin(pin);return;}
     this.audio.play('pickup');this.game.drag={from,sx:x,sy:y,x,y,active:false,group};}
   move(px,py){if(!this.pointer)return;const x=px/this.scale,y=py/this.scale,p=this.pointer;p.x=x;p.y=y;if(Math.hypot(x-p.sx,y-p.sy)>7)p.moved=true;if(this.game&&this.game.drag){const d=this.game.drag;d.x=x;d.y=y;d.active=p.moved;}else if(p.moved&&this.maxScroll&&!this.modal){this.scroll=Math.max(0,Math.min(this.maxScroll,p.scroll+p.sy-y));this.pressed=null;}}
-  up(px,py){if(!this.pointer)return;const p=this.pointer,x=px/this.scale,y=py/this.scale;this.pointer=null;this.pressed=null;if(this.game&&this.game.drag){const d=this.game.drag;this.game.drag=null;if(d.active){this.game.dragRelease={from:d.from,group:d.group.slice(),dx:x-d.sx,dy:y-d.sy,at:this.now};const target=Board.cell(this,x,y);if(target>=0&&target!==d.from)this.playMove(d.from,target);}return;}if(!p.moved&&p.hit&&this.findHit(x,y)?.id===p.hit.id){this.audio.play('tap');p.hit.fn();}}
+  up(px,py){if(!this.pointer)return;const p=this.pointer,x=px/this.scale,y=py/this.scale;this.pointer=null;this.pressed=null;if(this.game&&this.game.drag){const d=this.game.drag;this.game.drag=null;if(d.active){this.game.dragRelease={from:d.from,group:d.group.slice(),dx:x-d.sx,dy:y-d.sy,at:this.now};const target=Board.cell(this,x,y);if(target<0)this.edgeMove(d.from,target);else if(target!==d.from)this.playMove(d.from,target);}return;}if(!p.moved&&p.hit&&this.findHit(x,y)?.id===p.hit.id){this.audio.play('tap');p.hit.fn();}}
   cancel(){if(this.releaseInput)this.releaseInput();this.pointer=null;this.pressed=null;if(this.game)this.game.drag=null;}
   frame(timestamp){requestAnimationFrame(this.frame);if(!this.visible)return;const dt=this.lastFrame?Math.min(.04,(timestamp-this.lastFrame)/1000):0;this.lastFrame=timestamp;this.now+=dt;
-    if(this.game&&this.scene==='game'&&this.modal?.type!=='pause'){const g=this.game;g.fusions.forEach(f=>f.t+=dt);g.fusions=g.fusions.filter(f=>f.t<.7);if(g.stage){g.stage.t+=dt;if(g.stage.t>=g.stage.duration)this.landed(g.stage);}}
-    this.hits=[];const c=this.ctx;c.setTransform(this.dpr*this.scale,0,0,this.dpr*this.scale,0,0);Scenes.draw(this,c);if(this.toast&&this.toast.until>this.now){U.box(c,25,this.h-this.bottom-72,340,44,'rgba(48,42,68,.94)',14);U.text(c,this.toast.text,195,this.h-this.bottom-50,12,'#fff','center');}
+    if(this.game&&this.scene==='game'&&this.modal?.type!=='pause'&&this.modal?.type!=='mechanic-tutorial'){const g=this.game;g.fusions.forEach(f=>f.t+=dt);g.fusions=g.fusions.filter(f=>f.t<.7);if(g.stage){g.stage.t+=dt;if(g.stage.t>=g.stage.duration)this.landed(g.stage);}}
+    this.hits=[];const c=this.ctx;c.setTransform(this.dpr*this.scale,0,0,this.dpr*this.scale,0,0);Scenes.draw(this,c);Feedback.draw(this,c);
   }
 }
 module.exports=App;

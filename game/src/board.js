@@ -123,7 +123,8 @@ function group(c,app,state,indices,dx=0,dy=0,options={}){
   const fusion=app.game.fusions.find(f=>f.tokens.includes(token)),progress=fusion?clamp(fusion.t/.32):1;
   const pulse=quiet?0:.025*Math.sin(progress*Math.PI*2)*(1-progress);
   const scale=options.scale||1,locked=app.game.pinBlocked;
-  if(locked&&indices.some(i=>board[i]===locked.token)&&!quiet){
+  const pinHit=locked&&indices.some(i=>board[i]===locked.token)&&app.now-locked.at<.22;
+  if(pinHit&&!quiet){
     const t=clamp((app.now-locked.at)/.18);dx+=Math.sin(t*Math.PI*4)*(1-t)*3;
   }
   c.save();c.translate(dx+box.x+box.w/2,dy+box.y+box.h/2);
@@ -155,7 +156,9 @@ function group(c,app,state,indices,dx=0,dy=0,options={}){
   shape(c,points);
   const pinned=indices.some(i=>state.pinned?.includes(board[i]));
   if(pinned){
-    c.shadowColor='rgba(241,186,65,.76)';c.shadowBlur=4.5;c.strokeStyle='#e4b958';c.lineWidth=4.1;c.stroke();
+    const glow=pinHit?Math.sin(Math.PI*clamp((app.now-locked.at)/.22)):0;
+    c.shadowColor='rgba(241,186,65,.76)';c.shadowBlur=4.5+4*glow;
+    c.strokeStyle=glow>.15?'#ffdf78':'#e4b958';c.lineWidth=4.1+1.8*glow;c.stroke();
     c.shadowColor='transparent';
   }
   c.strokeStyle='#fffdf9';c.lineWidth=2.5;c.stroke();
@@ -168,7 +171,7 @@ function group(c,app,state,indices,dx=0,dy=0,options={}){
     if(!state.pinned?.includes(value))continue;
     const launch=options.unpin||0,alpha=1-launch;
     c.save();c.globalAlpha*=alpha;
-    pin(c,b.x+(i%4)*b.w+15+launch*19,b.y+Math.floor(i/4)*b.h+15-(quiet?0:37*Math.sin(launch*Math.PI)),Math.min(1,b.w/65),locked&&app.now-locked.at<.18);
+    pin(c,b.x+(i%4)*b.w+15+launch*19,b.y+Math.floor(i/4)*b.h+15-(quiet?0:37*Math.sin(launch*Math.PI)),Math.min(1,b.w/65),pinHit&&value===locked.token);
     c.restore();
   }
   c.restore();
@@ -345,4 +348,4 @@ function draw(app,c){
   if(game.dragRelease&&(!stage&&app.now-game.dragRelease.at>=.18||stage&&event.type!=='move'))delete game.dragRelease;
 }
 
-module.exports={layout,center,cell,movementGroups,movementPose,draw};
+module.exports={layout,center,cell,movementGroups,movementPose,cloudMark,mist,pin,draw};

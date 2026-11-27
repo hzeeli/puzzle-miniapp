@@ -27,10 +27,11 @@ function use(app,id){
   const g=app.game,item=items.find(i=>i.id===id);
   if(!g||!item||app.scene!=='game'||app.modal?.type!=='garden-tools'||!local(g.level)||g.ranked||g.run)return false;
   const stock=Journal.tools(app.data),reason=available(g,item,stock);
-  if(reason){app.notify(reason);return false;}
+  if(reason)return false;
   let move,turn;
   if(id==='snap'){
-    move=Rules.findHint(g.state);if(!move)return false;
+    move=Rules.findHint(g.state);
+    if(!move){app.modal.snapUnavailable=true;return false;}
     turn=Rules.applyMove(g.state,move.from,move.to);
   }else if(id==='breeze')turn=Rules.applyBreeze(g.state);
   if(turn&&!turn.ok)return false;

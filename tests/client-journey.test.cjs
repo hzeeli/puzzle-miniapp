@@ -79,6 +79,8 @@ test('连过首期百关后，正常结算按钮直接进入第101关',async()=>
   const progress=Object.fromEntries(Array.from({length:99},(_,i)=>[i+1,{stars:2,bestMs:45000}]));
   const phone=device({journey:{story:progress}});
   const view=await phone.restart();await view.tap('play');await view.tap('start-level');
+  assert.deepEqual(plain(view.app.modal.keys),['mist','pin']);
+  await view.tap('tutorial-confirm');await view.tap('tutorial-confirm');
   assert.equal(view.app.game.level.id,100);
   for(const move of solve(view.app.game.state))view.drag(move);
   assert.equal(view.app.scene,'result');await view.tap('next');
@@ -104,7 +106,7 @@ test('首次请求的微信子包断网失败，恢复网络后按界面重试�
   const phone=device(),view=await phone.restart(),session=Journey.storySession(12);
   assert.ok(session.photoIds.some(id=>Number(id.slice(6))>12));
   phone.setOnline(false);await view.app.openSession(session);await nextTurn();
-  await view.tap('start-level');assert.equal(view.app.scene,'error');
+  await view.tap('start-level');await view.tap('tutorial-confirm');assert.equal(view.app.scene,'error');
   assert.match(view.app.error,/下载失败/);assert.equal(phone.saved().journeyRuns,undefined);
   const failures=phone.downloads.length;assert.ok(failures>0);
   phone.setOnline(true);await view.tap('load-retry');
@@ -115,6 +117,7 @@ test('首次请求的微信子包断网失败，恢复网络后按界面重试�
 test('花园道具使用、重复点击禁用及冷启动重放，结算识别消耗过的局',async()=>{
   const phone=device(),session=Journey.storySession(57);
   let view=await phone.restart();await view.app.openSession(session);await view.app.beginSelected();
+  await view.tap('tutorial-confirm');
   await view.tap('garden-tools');await view.tap('use-focus');
   assert.equal(view.app.game.focus.until-Date.parse(currentDate+'T03:00:00Z'),5000);
   assert.equal(view.app.useGardenTool('focus'),false);
@@ -165,4 +168,35 @@ test('轻风吹开第四片后零步触发整图、补牌与后继连消，源�
   assert.deepEqual(out.events.map(e=>e.type),['reveal','complete','refill','complete']);
   assert.deepEqual(out.events[1].unpinnedTokens,[1]);
   assert.equal(out.state.moves,8);assert.ok(Rules.isSolved(out.state));
+});
+
+for(const [previous,key] of [[11,'mist'],[30,'pin']])test('第 '+previous+' 关结算直通下一关会教学，续玩与暂停重看不改变局面',async()=>{
+  const progress=Object.fromEntries(Array.from({length:previous-1},(_,i)=>[i+1,{stars:2,bestMs:30000}]));
+  const phone=device({journey:{story:progress},settings:{reduceMotion:true}});
+  let v=await phone.restart();await v.tap('play');await v.tap('start-level');
+  assert.equal(v.app.game.level.id,previous);
+  for(const move of solve(v.app.game.state))v.drag(move);
+  await v.tap('next');
+  assert.equal(v.app.modal.type,'mechanic-tutorial');assert.deepEqual(plain(v.app.modal.keys),[key]);
+  assert.equal(phone.saved().learnedMechanics?.[key],undefined);
+  await v.tap('tutorial-confirm');
+  assert.equal(v.app.scene,'game');assert.equal(v.app.game.level.id,previous+1);
+  assert.equal(phone.saved().learnedMechanics[key],true);
+  const move=solve(v.app.game.state)[0];v.drag(move);const snapshot=plain(v.app.game.state);
+  v=await phone.restart();await v.tap('play');
+  assert.equal(v.app.scene,'game');assert.equal(v.app.modal,null);
+  await v.tap('pause');await v.tap('review-tutorial');assert.deepEqual(plain(v.app.modal.keys),[key]);
+  await v.tap('tutorial-confirm');assert.equal(v.app.modal.type,'pause');
+  await v.tap('resume-game');assert.deepEqual(plain(v.app.game.state),snapshot);
+  await v.app.restartLevel();assert.equal(v.app.modal,null);assert.equal(v.app.game.level.id,previous+1);
+});
+
+test('旧版续局即使没有教学记录也直接复原，暂停仍可补看图解',async()=>{
+  const session=Journey.storySession(31),phone=device({journeyRuns:{story:{session,moves:[],startedAt:200}}});
+  const v=await phone.restart();await v.tap('play');
+  assert.equal(v.app.scene,'game');assert.equal(v.app.modal,null);
+  await v.tap('pause');await v.tap('review-tutorial');
+  assert.deepEqual(plain(v.app.modal.keys),['pin']);
+  await v.tap('tutorial-confirm');assert.equal(v.app.modal.type,'pause');
+  assert.equal(v.app.game.moves.length,0);assert.equal(phone.saved().learnedMechanics.pin,true);
 });

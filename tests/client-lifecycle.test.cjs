@@ -19,6 +19,8 @@ function fixture(){
   const platform={native:true,cloudReady:()=>true,callCloud:(action,payload)=>{calls.push({action,payload:plain(payload)});return invoke(action,payload);},write:value=>{writes.push(plain(value));return true;},authorizePrivacy:async()=>{},isWechatAvatarUrl:()=>false,userInfoFailure};
   const context={module:{exports:{}},require:name=>{
     if(name==='./platform')return platform;
+    if(name==='./feedback')return require('../game/src/feedback');
+    if(name==='./tutorial')return require('../game/src/tutorial');
     if(name==='./progress')return require('../game/src/progress');
     if(name==='./config')return config;
     if(name==='../../shared/rules')return rules;
@@ -184,7 +186,7 @@ test('隐私指引失败保留原同意流程、可见错误和重试入口，�
   s.platform.openPrivacy=()=>{opened++;return opening.promise;};
   const first=s.app.openPrivacy();assert.equal(modal.privacyOpening,true);assert.equal(await s.app.openPrivacy(),false);assert.equal(opened,1);
   opening.reject(new Error('隐私指引暂未打开，请点击链接重试'));assert.equal(await first,false);
-  assert.equal(s.app.modal,modal);assert.equal(answered,0);assert.equal(modal.privacyOpening,false);assert.match(modal.privacyError,/重试/);assert.match(s.notices.at(-1),/重试/);
+  assert.equal(s.app.modal,modal);assert.equal(answered,0);assert.equal(modal.privacyOpening,false);assert.match(modal.privacyError,/重试/);assert.deepEqual(s.notices,[]);
   s.platform.openPrivacy=async()=>{opened++;};assert.equal(await s.app.openPrivacy(),true);assert.equal(opened,2);assert.equal(modal.privacyError,null);assert.equal(answered,0);
 });
 
@@ -360,12 +362,13 @@ test('删除失败释放在途头像并允许重试，旧图片成功或失败�
   }
 });
 
-test('已有业务同意时进入我的页预备官方按钮，实际资料同步仍等待官方点击',async()=>{
+test('已有业务同意后，只有主动点击获取资料才准备官方透明按钮',async()=>{
   const s=fixture(),ready=deferred();s.app.data.consentNoticeVersion=config.consentVersion;s.app.scale=1;let reads=0,tap;
   s.platform.authorizePrivacy=async needsConsent=>assert.equal(needsConsent,false);
   s.platform.prepareWechatUserInfo=async()=>{reads++;return null;};s.platform.createWechatUserInfoButton=(rect,listener)=>{tap=listener;return{show(){},hide(){},setRect(){},destroy(){}};};
   s.setCloud(action=>action==='storyBootstrap'?ready.promise:Promise.resolve({publicProfile:{id:'player-a',nickname:'微信昵称',profileSource:'wechat',avatarUrl:''}}));
-  const connecting=s.app.connectCloud();s.app.navigate('profile');assert.equal(s.app.scene,'profile');assert.equal(s.app.wechatProfileLoading,true);
+  s.app.navigate('profile');assert.equal(s.app.scene,'profile');assert.ok(!s.app.wechatProfileLoading);assert.equal(s.calls.length,0);
+  const connecting=s.app.prepareWechatProfile();assert.equal(s.app.wechatProfileLoading,true);
   await flush();assert.equal(s.calls.length,1);ready.resolve({publicProfile:{id:'player-a'},rankingVersion:1,highestLevel:0});await connecting;await flush();
   assert.equal(reads,1);assert.equal(s.app.wechatProfileReady,true);assert.equal(s.app.wechatProfileLoading,false);assert.deepEqual(s.calls.map(c=>c.action),['storyBootstrap']);
   assert.ok(s.app.createWechatProfileButton({x:70,y:200,w:250,h:51}));tap({cloudID:'official-click'});await flush();
@@ -448,4 +451,130 @@ test('补验不会覆盖正在玩的主线存档，仍有缺口时可接着补�
   assert.deepEqual(plain(s.app.data.journeyRuns.story),pending);
   s.app.result={cloud:{highestLevel:1}};s.app.data.rankAccount.highestLevel=1;
   assert.equal(s.app.nextVerificationLevel(),2);
+});
+
+test('本地访客与已审核微信档案反复进出我的页，读取已有显示资料且不启动微信资料或云流程',async()=>{
+  for(const bound of [false,true]){
+    const s=fixture(),record=bound?{id:'player-a',profileSource:'wechat',nickname:'已有昵称',avatarUrl:'https://thirdwx.qlogo.cn/mmopen/photo/132'}:{profileSource:'guest',nickname:'访客'};
+    let prepares=0,authorizations=0;
+    s.app.profile=null;s.app.data.profile=record;s.app.data.consentNoticeVersion=config.consentVersion;
+    s.platform.prepareWechatUserInfo=async()=>{prepares++;return{cloudID:'unexpected'};};
+    s.platform.authorizePrivacy=async()=>{authorizations++;};
+    for(let n=0;n<3;n++){s.app.navigate('profile');assert.equal(s.app.data.profile,record);s.app.navigate('home');}
+    await flush();assert.equal(prepares,0);assert.equal(authorizations,0);assert.deepEqual(s.calls,[]);assert.deepEqual(s.notices,[]);
+  }
+});
+test('同一头像在渲染、主动更新和再次进入时复用，只有更换 URL 才加载另一张',async()=>{
+  const s=fixture();let images=0;
+  s.platform.isWechatAvatarUrl=platformFixture().platform.isWechatAvatarUrl;
+  s.platform.loadImage=async url=>({url,n:++images});
+  const original={id:'player-a',profileSource:'wechat',nickname:'既有资料',avatarUrl:'https://wx.qlogo.cn/mmopen/same/132'};
+  s.app.data.profile=original;s.app.navigate('profile');s.app.avatarFor(original);await flush();
+  const same=s.app.avatarFor(original),updated={...original,nickname:'新名字'};
+  s.setCloud(async()=>({publicProfile:updated}));
+  assert.equal(await s.app.syncWechatProfile({cloudID:'first-click'}),true);
+  assert.equal(s.app.avatarFor(updated),same);s.app.navigate('home');s.app.navigate('profile');assert.equal(s.app.avatarFor(updated),same);
+  assert.equal(images,1);
+  const changed={...updated,avatarUrl:'https://wx.qlogo.cn/mmopen/changed/132'};
+  s.setCloud(async()=>({publicProfile:changed}));await s.app.syncWechatProfile({cloudID:'second-click'});s.app.avatarFor(changed);await flush();
+  assert.equal(s.app.avatarFor(changed).url,changed.avatarUrl);assert.equal(images,2);assert.deepEqual(s.notices,[]);
+});
+test('离开并再次进入时，之前尚未取得凭证的点击不继续读取、显示原生按钮或报错',async()=>{
+  const s=fixture(),late=deferred();let reads=0;
+  s.app.profile=null;s.app.navigate('profile');s.setCloud(()=>late.promise);
+  s.platform.prepareWechatUserInfo=async()=>{reads++;return{cloudID:'stale'};};
+  const old=s.app.prepareWechatProfile();await flush();await s.app.prepareWechatProfile();
+  s.app.navigate('home');s.app.navigate('profile');late.resolve({rankingVersion:1,publicProfile:{id:'player-a'},highestLevel:0});
+  assert.equal(await old,false);assert.equal(reads,0);assert.ok(!s.app.wechatProfileReady);
+  assert.ok(!s.app.wechatProfileError);assert.ok(!s.app.wechatProfileNoticeUntil);assert.deepEqual(s.notices,[]);
+  assert.deepEqual(s.calls.map(c=>c.action),['storyBootstrap']);
+});
+test('主动提交后离页，迟到成功保存已审核资料但不在新页面报喜，迟到错误不在新页面报错',async()=>{
+  for(const success of [false,true]){
+    const s=fixture(),late=deferred();s.app.navigate('profile');s.setCloud(()=>late.promise);
+    const old=s.app.syncWechatProfile({cloudID:'approved-action'});s.app.navigate('home');s.app.navigate('profile');
+    const profile={id:'player-a',profileSource:'wechat',nickname:'新昵称',avatarUrl:''};
+    if(success)late.resolve({publicProfile:profile});else late.reject(fault('NETWORK_TIMEOUT'));
+    assert.equal(await old,success);
+    assert.equal(s.app.data.profile.nickname==='新昵称',success);
+    assert.ok(!s.app.wechatProfileNoticeUntil);assert.ok(!s.app.wechatProfileError);assert.deepEqual(s.notices,[]);
+  }
+});
+
+test('存储错误持续到真实写入成功，并且相邻操作不刷屏',()=>{
+  const s=fixture();s.platform.write=()=>false;
+  assert.equal(s.app.save(),false);assert.equal(s.app.storageFailed,true);
+  const first=s.app.toast;assert.ok(first);s.app.now++;
+  assert.equal(s.app.save(),false);assert.equal(s.app.toast,first);
+  s.platform.write=()=>true;
+  assert.equal(s.app.save(),true);assert.equal(s.app.storageFailed,false);assert.ok(!s.app.toast);
+});
+
+test('删档回执未明时保留本地数据，冷启动与联网不在后台重建档案',async()=>{
+  const s=fixture();s.app.data.journey={story:{1:{stars:3}}};s.app.profile=null;
+  s.setCloud(async()=>{throw fault('NETWORK_TIMEOUT');});
+  assert.equal(await s.app.deleteAccount(),false);
+  assert.equal(s.app.deleteState,'unknown');assert.equal(s.app.data.pendingAccountDeletion,'unknown');
+  assert.equal(s.app.data.journey.story[1].stars,3);
+  await s.app.resumeCloudSync();assert.deepEqual(s.calls.map(c=>c.action),['deleteAccount']);
+  assert.ok(!s.app.toast);assert.equal(s.writes.at(-1).pendingAccountDeletion,'unknown');
+});
+
+test('云端删档成功但本机写失败，重试仅写本机且不重复请求云端',async()=>{
+  const s=fixture();s.app.data.journey={story:{1:{stars:3}}};s.setCloud(async()=>({deleted:true}));
+  s.platform.write=()=>false;assert.equal(await s.app.deleteAccount(),false);
+  assert.equal(s.app.deleteState,'local-failed');assert.equal(s.app.storageFailed,true);
+  assert.match(s.app.toast.text,/本机/);
+  s.platform.write=()=>true;assert.equal(s.app.retryLocalDelete(),true);
+  assert.equal(s.app.storageFailed,false);assert.equal(s.app.deleteState,null);
+  assert.deepEqual(s.calls.map(c=>c.action),['deleteAccount']);
+  assert.equal(s.app.data.journey,undefined);
+});
+
+test('后台同步不弹窗，不触发交互式隐私授权，并保留待同步的证据',async()=>{
+  const s=fixture();s.app.profile=null;s.app.data.consentNoticeVersion=config.consentVersion;
+  s.platform.authorizePrivacy=async()=>assert.fail('后台不应打开授权弹窗');
+  s.platform.hasPrivacyConsent=async()=>false;
+  await s.app.resumeCloudSync();assert.deepEqual(s.calls,[]);
+  s.platform.hasPrivacyConsent=async()=>true;
+  s.setCloud(async()=>{throw fault('NETWORK_TIMEOUT');});
+  s.app.data.storyProofs={1:{level:1}};
+  await s.app.resumeCloudSync();
+  assert.equal(s.app.cloudError,'NETWORK_TIMEOUT');assert.ok(s.app.data.storyProofs[1]);assert.ok(!s.app.toast);
+});
+test('微信会话检查或授权状态读取期间离开，后续登录和凭证读取均不再启动',async()=>{
+  for(const step of ['checkSession','getSetting']){
+    const s=platformFixture(),late=deferred(),calls=[];let current=true;
+    s.wx.createUserInfoButton=()=>{};
+    s.wx.checkSession=options=>{
+      calls.push('checkSession');
+      if(step==='checkSession')late.promise.then(options.fail);else options.success();
+    };
+    s.wx.login=options=>{calls.push('login');options.success({code:'valid'});};
+    s.wx.getSetting=options=>{calls.push('getSetting');late.promise.then(()=>options.success({authSetting:{'scope.userInfo':true}}));};
+    s.wx.getUserInfo=options=>{calls.push('getUserInfo');options.success({cloudID:'stale'});};
+    const preparing=s.platform.prepareWechatUserInfo(()=>current);await flush();current=false;late.resolve();
+    assert.equal(await preparing,null);
+    assert.deepEqual(calls,step==='checkSession'?['checkSession']:['checkSession','getSetting']);
+  }
+});
+test('资料确认在我的页停留2.5秒，拒绝与审核失败分别就地显示且不重复弹提示',async()=>{
+  const s=fixture();s.app.navigate('profile');s.app.now=4;
+  const profile={id:'player-a',nickname:'已审核',profileSource:'wechat',avatarUrl:''};
+  s.setCloud(async()=>({publicProfile:profile}));assert.equal(await s.app.syncWechatProfile({cloudID:'verified'}),true);
+  assert.equal(s.app.wechatProfileNoticeUntil,6.5);assert.equal(s.app.wechatProfileError,null);
+  assert.equal(await s.app.syncWechatProfile({errMsg:'getUserInfo:fail auth deny'}),false);
+  assert.equal(s.app.wechatProfileNeutral,true);assert.match(s.app.wechatProfileError,/仍可正常游玩/);
+  assert.equal(s.app.wechatProfileNoticeUntil,0);
+  s.setCloud(async()=>{throw fault('PROFILE_NOT_APPROVED','微信资料未通过审核，可换一个头像昵称重试');});
+  assert.equal(await s.app.syncWechatProfile({cloudID:'new-input'}),false);assert.equal(s.app.wechatProfileNeutral,false);
+  assert.match(s.app.wechatProfileError,/未通过审核/);assert.deepEqual(s.notices,[]);
+  s.app.navigate('home');assert.equal(s.app.wechatProfileError,null);assert.equal(s.app.wechatProfileNoticeUntil,0);
+});
+test('离开即销毁本次微信官方按钮，旧回调在重返我的页后仍无效',async()=>{
+  const s=fixture();let listener,destroyed=0;s.app.scale=1;s.app.navigate('profile');s.app.wechatProfileReady=true;
+  s.platform.createWechatUserInfoButton=(_rect,cb)=>{listener=cb;return {destroy(){destroyed++;},hide(){},show(){},setRect(){}};};
+  s.app.createWechatProfileButton({x:10,y:10,w:100,h:42});
+  s.app.navigate('home');s.app.navigate('profile');assert.equal(destroyed,1);assert.equal(s.app.wechatProfileButton,null);
+  listener({cloudID:'late-tap'});await flush();assert.deepEqual(s.calls,[]);assert.ok(!s.app.wechatProfileReady);
 });

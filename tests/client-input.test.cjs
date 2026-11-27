@@ -73,10 +73,10 @@ test('释放时源片从真实指尖位移吸附，拆分目标片仍从各自�
 });
 
 test('非法拖放保留真实释放坐标供回弹，不产生棋盘操作',()=>{
-  const context={module:{exports:{}},require:name=>name==='./board'?Board:{},Date,Math};
+  const context={module:{exports:{}},require:name=>name==='./board'?Board:name==='./tutorial'?require('../game/src/tutorial'):{},Date,Math};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../game/src/app.js'),'utf8'),context);
   const app=Object.create(context.module.exports.prototype);let moves=0;
-  Object.assign(app,{scale:1,h:844,top:12,bottom:12,now:4,pointer:{},game:{drag:{from:0,group:[0],sx:70,sy:170,active:true}},playMove:()=>moves++});
+  Object.assign(app,{scale:1,h:844,top:12,bottom:12,now:4,pointer:{},game:{state:{board:[0,...Array(15).fill(-1)]},drag:{from:0,group:[0],sx:70,sy:170,active:true}},playMove:()=>moves++});
   app.up(-50,-80);
   assert.equal(moves,0);assert.equal(app.game.drag,null);assert.equal(app.game.dragRelease.dx,-120);assert.equal(app.game.dragRelease.dy,-250);assert.equal(app.game.dragRelease.at,4);
 });

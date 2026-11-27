@@ -1,16 +1,18 @@
 'use strict';
 const U=require('./ui');
+const Feedback=require('./feedback');
 const {photoName,photoFocus}=require('./theme');
 
 const ink='#53422b',muted='#705b42',honey='#bf852a';
 
-function layout(app,status){
+function layout(app,statusRows){
   const top=app.top,bottom=app.h-app.bottom,compact=bottom-top<630;
-  const ctaY=bottom-119,ledgerBottom=ctaY-(status?41:13);
-  const ledgerH=(compact?82:100)+(app.game.rewardText?24:0),ledgerY=ledgerBottom-ledgerH;
+  const ctaY=bottom-119,ledgerBottom=ctaY-(statusRows?41+(statusRows-1)*18:13);
+  const ledgerH=(compact?82:100)+(app.game.rewardText?24:0)+(app.storageFailed?24:0),ledgerY=ledgerBottom-ledgerH;
   const starsY=top+(compact?20:28),ribbonY=starsY+(compact?23:27);
   const ribbonH=compact?68:88;
-  const spaceTop=ribbonY+ribbonH+7,spaceBottom=ledgerY-13;
+  const headerBottom=ribbonY+ribbonH+7;
+  const spaceTop=headerBottom+Feedback.reserve(app,headerBottom),spaceBottom=ledgerY-13;
   const h=Math.min(297,spaceBottom-spaceTop-13),w=Math.min(291,h*1.08);
   return {top,bottom,compact,ctaY,ledgerY,ledgerH,starsY,ribbonY,ribbonH,
     photo:{x:195-w/2,y:(spaceTop+spaceBottom-h)/2,w,h}};
@@ -72,10 +74,13 @@ function drawPrint(app,c,l,elapsed){
   if(level.session&&app.game.pureClear&&!app.game.toolHistory?.length)leafSeal(c,x+w-13,y+18);
 }
 
-function cloudStatus(result){
+function cloudStatus(result,storageFailed){
   if(result.syncing)return '正在同步闯关进度…';
-  if(result.error)return '进度待同步 · 点击重试';
-  if(result.notice)return result.notice;
+  if(result.error)return result.error+' · 点击重试';
+  if(result.notice){
+    if(!storageFailed)return result.notice;
+    if(!result.notice.includes('本机'))return result.notice.replace('进度已保存，','');
+  }
   if(result.cloud)return '闯关进度已同步';
   return '';
 }
@@ -86,6 +91,7 @@ function drawLedger(app,c,l,status){
     ['check','拼好照片',g.state.completed.length+' / '+g.level.photoIds.length+' 张 · '+g.moves.length+' 步'],
     ['stars','获得星星','★'.repeat(stars)+'☆'.repeat(3-stars)]];
   if(g.rewardText)rows.push(['leaf','本关补给',g.rewardText]);
+  if(app.storageFailed)rows.push(['storage','本机进度','进度未保存']);
   const x=43,w=304,y=l.ledgerY,h=l.ledgerH;
   U.box(c,x,y+3,w,h,'rgba(126,124,73,.23)',19);
   U.box(c,x,y,w,h,U.gradient(c,x,y,w,h,['#fffbed','#fff2cf']),19,'#dec78c');
@@ -95,15 +101,15 @@ function drawLedger(app,c,l,status){
     const cy=y+6+(i+.5)*rowH;
     if(i){c.fillStyle='#e8d8ab';c.fillRect(x+24,cy-rowH/2,w-48,1);}
     if(icon==='stars')U.sparkle(c,x+30,cy,7,honey);
+    else if(icon==='storage')U.text(c,'!',x+30,cy,15,'#873e31','center',800);
     else U.symbol(c,icon,x+30,cy,15,honey);
-    U.text(c,label,x+46,cy,13,ink,'left',600);U.text(c,v,x+w-23,cy,icon==='stars'?18:14,icon==='stars'?'#a76b16':ink,'right',700);
+    U.text(c,label,x+46,cy,13,ink,'left',600);U.text(c,v,x+w-23,cy,icon==='stars'?18:14,icon==='stars'?'#a76b16':icon==='storage'?'#873e31':ink,'right',700);
   });
-  if(status){
-    const cy=l.ctaY-22;
-    const width=302;
-    U.box(c,195-width/2,cy-11,width,23,'#fffcf0',11,'#e0cfaa');
-    U.text(c,U.ellipsis(c,status,width-10,12),195,cy,12,r.error?'#974029':muted,'center');
-    if(r.error)app.hit('retry-result',87,cy-16,216,32,()=>app.syncResult());
+  if(status.length){
+    const width=314,h=23+(status.length-1)*18,bottom=l.ctaY-10,cy=bottom-h/2;
+    U.box(c,195-width/2,bottom-h,width,h,'#fffcf0',11,'#e0cfaa');
+    status.forEach((row,i)=>U.text(c,row,195,cy+(i-(status.length-1)/2)*18,13,r.error?'#873e31':muted,'center'));
+    if(r.error)app.hit('retry-result',195-width/2,bottom-h-2,width,h+4,()=>app.syncResult());
   }
 }
 
@@ -123,7 +129,7 @@ function drawActions(app,c,l){
   app.hit('result-rank',120,navY-22,150,44,()=>app.showLeaderboard());
 }
 function draw(app,c){
-  const status=cloudStatus(app.result),l=layout(app,status);
+  const status=Feedback.lines(c,cloudStatus(app.result,app.storageFailed),300),l=layout(app,status.length);
   const elapsed=app.data.settings.reduceMotion?1:Math.max(0,app.now-(app.sceneAt??(app.now-1)));
   drawHeader(app,c,l,elapsed);drawPrint(app,c,l,elapsed);drawLedger(app,c,l,status);drawActions(app,c,l);
 }

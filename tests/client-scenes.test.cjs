@@ -83,7 +83,7 @@ test('我的四个独立设置可切换，减弱动态立即保存',()=>{
 
 test('隐私打开失败保留原弹窗，界面展示失败及原链接重试',()=>{
   const s=fixture();const modal={type:'privacy',privacyError:'打开失败',resolve(){}};s.app.modal=modal;s.draw();
-  assert.ok(s.texts.some(text=>text.value==='重试打开隐私指引'));assert.ok(s.texts.some(text=>text.value==='打开失败，请重试'));
+  assert.ok(s.texts.some(text=>text.value==='重试打开隐私指引'));assert.ok(s.texts.some(text=>text.value==='打开失败'));
   s.app.hits.find(hit=>hit.id==='privacy-contract').fn();assert.deepEqual(s.calls,[['privacy']]);assert.equal(s.app.modal,modal);
 });
 
