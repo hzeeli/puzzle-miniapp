@@ -104,7 +104,7 @@ function drawPureBadge(c,x,y,scale,alpha){
   c.save();c.translate(x,y);c.scale(scale,scale);c.globalAlpha*=alpha;
   U.box(c,-40,-10.5,80,21,'#e6f2dc',10.5,'#a8c49a');
   U.symbol(c,'leaf',-29,0,12,'#446c3d');
-  U.text(c,'清风手拼',7,.5,13,'#355b32','center',700);
+  U.text(c,'未用道具',7,.5,13,'#355b32','center',700);
   c.restore();
 }
 

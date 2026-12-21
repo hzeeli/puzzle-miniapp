@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const R = require('../shared/rules');
+const {photoPath} = require('../game/src/photo-path');
 
 const root = path.join(__dirname, '..');
 const levelPath = path.join(root, 'shared/levels-data.json');
@@ -138,7 +139,7 @@ function validate(levels, proofs) {
     assert.equal(new Set(level.photoIds).size, level.photoIds.length);
     level.photoIds.forEach(id => {
       assert.match(id, /^photo-(0[1-9]|1[0-2])$/);
-      assert.ok(fs.statSync(path.join(root, 'game/assets/photos', id + '.jpg')).size > 10000, '照片缺失或为空：' + id);
+      assert.ok(fs.statSync(path.join(root, 'game', photoPath(id).src)).size > 10000, '照片缺失或为空：' + id);
     });
     const state = R.createState(level);
     assert.ok(state.board.every(t => t >= 0), '开局必须铺满棋盘：' + level.id);

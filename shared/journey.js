@@ -2,6 +2,7 @@
 
 const {levels}=require('./levels');
 const {generateLevel,GENERATOR_VERSION,getTemplate}=require('./generate-level');
+const {groups}=require('./rules');
 const mature=require('./mature-levels.json');
 
 // 每格依次是规则模板、局面种子变体、已重放的参考步数。null 采用手工棋面用来教新机制。
@@ -19,7 +20,19 @@ const FIRST_RELEASE=[
 ];
 const firstDesigns=FIRST_RELEASE.flat();
 const FIRST_RELEASE_COUNT=firstDesigns.length;
-const STORY_VERSION=3;
+const STORY_VERSION=4;
+// 第六、七关保留原来的四张图，补牌另选两张，避免整套照片在后段重复。
+const OPENING_V4={
+  3:{referenceMoves:4,board:[6,7,13,9, 5,4,11,1, 8,12,2,3, 10,14,15,0]},
+  4:{referenceMoves:5,board:[8,12,13,7, 0,10,15,4, 2,3,6,9, 1,14,5,11]},
+  5:{referenceMoves:3,board:[0,1,4,5, 2,7,8,3, 6,9,12,13, 10,15,14,11]},
+  6:{referenceMoves:6,extra:['photo-34','photo-105'],board:[0,1,13,5, 2,7,12,3, 8,9,11,4, 10,6,14,15],
+    queues:[[18,16,23,21],[19,17,22,20],[],[]]},
+  7:{referenceMoves:7,extra:['photo-33','photo-45'],board:[0,12,4,1, 2,13,6,3, 5,10,8,9, 14,15,7,11],
+    queues:[[],[],[18,17,20,22],[19,16,21,23]]},
+  9:{referenceMoves:5,board:[0,4,1,5, 2,7,6,3, 8,11,15,9, 10,14,13,12]},
+  10:{referenceMoves:3,board:[0,1,4,5, 6,7,2,3, 8,9,13,12, 10,15,14,11]}
+};
 const LEGACY_TEMPLATES=[
   1,2,3,2,4,3,2,4,3,4, 5,5,6,5,7,6,5,7,6,7,
   8,8,4,8,9,8,7,9,8,9, 6,7,9,6,10,7,9,10,8,10,
@@ -71,7 +84,11 @@ function dealAt(index,version){
     if(i>=LEGACY_TEMPLATES.length)throw new RangeError('旧存档关号无效');
     return {templateId:LEGACY_TEMPLATES[i],slot:legacySlots[i],seed:'story/'+index,manual:index<=3};
   }
-  if(version!==STORY_VERSION)throw new RangeError('不支持的关卡编排版本');
+  if(version!==3&&version!==STORY_VERSION)throw new RangeError('不支持的关卡编排版本');
+  const opening=version===4&&OPENING_V4[index];
+  if(opening){
+    return {templateId:opening.extra?13:firstDesigns[i][0],slot:firstSlots[i],seed:'main4/'+index,opening,referenceMoves:opening.referenceMoves};
+  }
   if(i<FIRST_RELEASE_COUNT){
     const [templateId,variant,referenceMoves]=firstDesigns[i];
     return {templateId,slot:firstSlots[i],seed:'main3/'+index+'/'+(variant??0),manual:variant===null,referenceMoves};
@@ -86,8 +103,9 @@ function dealAt(index,version){
   return {templateId:row.templateId,slot,seed:'platform3/'+position+'/'+variant,manual:false,referenceMoves:row.moves[variant]};
 }
 function storySession(index,version=STORY_VERSION){
-  const {templateId,slot,seed}=dealAt(index,version);
-  return {mode:'story',version,generatorVersion:GENERATOR_VERSION,index,templateId,seed,photoIds:drawPhotos(slot,counts[templateId])};
+  const {templateId,slot,seed,opening}=dealAt(index,version);
+  const photoIds=opening?.extra?drawPhotos(slot,4).concat(opening.extra):drawPhotos(slot,counts[templateId]);
+  return {mode:'story',version,generatorVersion:GENERATOR_VERSION,index,templateId,seed,photoIds};
 }
 function buildLevel(session){
   if(!session||session.mode!=='story'||session.generatorVersion!==GENERATOR_VERSION)throw new RangeError('无效的闯关存档');
@@ -96,14 +114,19 @@ function buildLevel(session){
   if(deal.templateId!==templateId||deal.seed!==seed||!Array.isArray(photoIds)||photoIds.length!==counts[templateId]||
      new Set(photoIds).size!==photoIds.length||!photoIds.every(id=>photos.includes(id)))throw new RangeError('关卡存档与编排不一致');
   const generated=generateLevel({templateId,seed,photoIds,generatorVersion:session.generatorVersion});
-  if(deal.manual){
+  if(deal.opening){
+    generated.board=deal.opening.board.slice();
+    if(deal.opening.queues)generated.queues=deal.opening.queues.map(q=>q.slice());
+    // 手排开局没有完整照片，每个连通组的接边数为组大小减一。
+    generated.difficulty.initialEdges=16-groups(generated.board).length;
+  }else if(deal.manual){
     const template=getTemplate(templateId);
     generated.board=template.board.slice();
     generated.goldMoves=template.goldMoves;
     generated.parMoves=template.parMoves;
     generated.difficulty={...template.difficulty};
   }
-  if(version===STORY_VERSION){
+  if(version===3||version===STORY_VERSION){
     const budget=deal.referenceMoves;
     generated.goldMoves=Math.ceil(budget*1.2);
     generated.parMoves=Math.ceil(budget*1.6);

@@ -127,7 +127,7 @@ function createGameService({ repository: repo, levels, rules, journey, storyRepl
     async submitStoryClear(payload, owner) {
       const {level, sessionVersion, moves, toolHistory = [], playerId} = payload;
       if (!Number.isSafeInteger(level) || level < 1 || !Number.isSafeInteger(level * 8) ||
-          !(sessionVersion === 3 || sessionVersion === 1 && level <= 60) || !validString(playerId, 1, 128)) {
+          !(sessionVersion === journey.STORY_VERSION || sessionVersion === 3 || sessionVersion === 1 && level <= 60) || !validString(playerId, 1, 128)) {
         fail('INVALID_ARGUMENT', '关卡或档案版本无效');
       }
       if (!Array.isArray(moves) || moves.length > MAX_MOVES || !Array.isArray(toolHistory) || toolHistory.length > 5) {

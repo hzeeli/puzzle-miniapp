@@ -34,7 +34,7 @@ class App {
   async boot(){
     this.loadRetry=null;
     try{
-      const homeAssets=['garden','garden-badges','result-stars','result-ribbon','brand-logo','controls-atlas','photo-01','photo-02','photo-05'];
+      const homeAssets=['garden','garden-badges','result-stars','result-ribbon','brand-logo','controls-atlas',...Journey.storySession(1).photoIds];
       await this.assets.loadAll(homeAssets,p=>this.loading.progress=p);
       this.navigate('home');this.resumeCloudSync();
     }catch(error){this.scene='error';this.error=error.message;}
@@ -72,6 +72,7 @@ class App {
       this.profileNativeControl=null;
     }
     if(scene!=='result')this.resultTransfer=null;
+    if(scene==='home')this.homePhoto=null;
     this.scene=scene;this.sceneAt=this.now;this.scroll=0;this.maxScroll=0;this.modal=null;this.hits=[];}
   hit(id,x,y,w,h,fn){if(this.clip){const top=Math.max(y,this.clip.top),bottom=Math.min(y+h,this.clip.bottom);if(bottom<=top)return;y=top;h=bottom-top;}this.hits.push({id,x,y,w,h,fn});}
   findHit(x,y){return this.hits.slice().reverse().find(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h);}
@@ -204,6 +205,7 @@ class App {
   }
   openSession(session){
     if(this.data.journeyRuns?.story?.session.index===session.index)return this.resumeSession('story');
+    if(session.index===1)return this.startLevel(Journey.buildLevel(session));
     this.previewLevel(Journey.buildLevel(session));
   }
   beginSelected(){return this.startLevel(this.selectedLevel);}
@@ -252,7 +254,13 @@ class App {
         stages:[],stage:null,drag:null,fusions:[],hint:null,completedByMove:0};
       this.navigate('game');
       if(Rules.isSolved(state))await this.completeLevel();
-      else{if(level.id===1&&!this.game.moves.length)this.game.hint=this.getHint();this.saveRun();}
+      else{
+        if(!this.game.moves.length){
+          if(level.id===1)this.game.hint=this.getHint();
+          if(level.session.version===4&&[3,6].includes(level.id))this.game.hint={...this.getHint(),outlineOnly:true};
+        }
+        this.saveRun();
+      }
     }catch(error){
       if(epoch===this.accountEpoch){this.error=error.message;this.loadRetry=()=>this.startLevel(level,verifying,saved,restored);this.navigate('error');}
     }finally{if(epoch===this.accountEpoch)this.starting=false;}
@@ -295,13 +303,27 @@ class App {
   }
   presentTurn(result){
     const g=this.game;
-    g.state=result.state;g.hint=null;g.completedByMove=0;g.stages=result.events.slice();
+    g.state=result.state;g.hint=null;g.groupGuide=null;g.completedByMove=0;g.stages=result.events.slice();
     this.saveRun();this.nextStage();
+    if(g.level.id===1&&g.moves.length===1)this.assets.loadAll(Journey.storySession(2).photoIds).catch(()=>{});
   }
   useGardenTool(id){return Garden.use(this,id);}
-  nextStage(){const g=this.game;if(!g)return;if(!g.stages.length){g.stage=null;g.visual=g.state;if(Rules.isSolved(g.state))this.completeLevel();return;}const event=g.stages.shift();g.visual=event.before;const quiet=!!this.data?.settings?.reduceMotion;
+  nextStage(){
+    const g=this.game;
+    if(!g.stages.length){
+      g.stage=null;g.visual=g.state;
+      if(Rules.isSolved(g.state))return this.completeLevel();
+      if(g.level.id===2&&g.state.completed.length===1&&!g.taughtGroup){
+        const indices=Rules.groups(g.state.board,g.state.hidden).find(group=>group.length===3&&Math.floor(g.state.board[group[0]]/4)===2);
+        if(indices){g.groupGuide={indices,at:this.now};g.taughtGroup=true;}
+      }
+      this.pickupPending();
+      return;
+    }
+    const event=g.stages.shift();g.visual=event.before;const quiet=!!this.data?.settings?.reduceMotion;
     const finalClear=event.type==='complete'&&!g.stages.length&&Rules.isSolved(event.after);
-    const durations=quiet?{move:.12,reveal:.18,complete:.26,fall:.14,refill:.22}:{move:.16,reveal:.32,complete:finalClear?.54:.64,fall:.18,refill:.36};
+    const highlight=event.type==='complete'&&(event.photoIndices.length>1||g.completedByMove>0);
+    const durations=quiet?{move:.12,reveal:.18,complete:.26,fall:.14,refill:.22}:{move:.13,reveal:.32,complete:finalClear?.54:highlight?.56:.40,fall:.15,refill:.26};
     const stage={event,t:0,duration:durations[event.type]||.12};
     if(finalClear){
       const featured=g.level.photoIds.indexOf(g.level.featuredPhotoId);
@@ -310,7 +332,14 @@ class App {
     }
     g.stage=stage;
     if(event.type==='reveal')this.audio.play('reveal');
-    if(event.type==='complete'){if(event.unpinnedTokens?.length)this.audio.play('unpin');g.completedByMove+=event.photoIndices.length;this.audio.play(g.completedByMove>=3?'combo-3':g.completedByMove===2?'combo-2':'complete');if(this.data.settings.haptic)platform.vibrate();}
+    if(event.type==='complete'){
+      if(event.unpinnedTokens?.length)this.audio.play('unpin');
+      const cascade=g.completedByMove>0;
+      g.completedByMove+=event.photoIndices.length;
+      if(highlight)g.combo={at:this.now,cascade,count:g.completedByMove};
+      this.audio.play(cascade||g.completedByMove>=3?'combo-3':g.completedByMove===2?'combo-2':'complete');
+      if(this.data.settings.haptic)platform.vibrate();
+    }
   }
   landed(stage){const g=this.game;g.visual=stage.event.after;
     if(stage.event.type==='complete'){
@@ -327,7 +356,7 @@ class App {
     if(stage.event.type==='move'){
     const beforeSizes=new Map();Rules.groups(stage.event.before.board,stage.event.before.hidden).forEach(group=>group.forEach(i=>beforeSizes.set(stage.event.before.board[i],group.length)));
     const groups=Rules.groups(stage.event.after.board,stage.event.after.hidden).filter(group=>group.length>1&&group.some(i=>beforeSizes.get(stage.event.after.board[i])<group.length));
-    if(groups.length&&!groups.some(group=>group.length===4)){g.fusions=groups.map(group=>({tokens:group.map(i=>stage.event.after.board[i]),t:0}));this.audio.play('merge');if(this.data.settings.haptic)platform.vibrate();}
+    if(groups.length&&!groups.some(group=>group.length===4)){g.fusions=groups.map(group=>({tokens:group.map(i=>stage.event.after.board[i]),before:stage.event.before,t:0}));this.audio.play('merge');if(this.data.settings.haptic)platform.vibrate();}
     }this.nextStage();}
   async completeLevel(){
     if(this.scene==='result')return;
@@ -457,14 +486,69 @@ class App {
   hint(){
     if(!this.game||this.game.stage)return;
     if(this.game.state.moves>=Rules.MAX_MOVES){Feedback.show(this,'move-limit');return;}
-    const result=this.getHint();if(result)this.game.hint=result;else Feedback.show(this,'no-hint');
+    const result=this.getHint();
+    if(result)this.game.hint={...result,outlineOnly:!this.game.hint};
+    else Feedback.show(this,'no-hint');
   }
-  down(px,py){const x=px/this.scale,y=py/this.scale;this.audio.unlock();const hit=this.findHit(x,y);this.pointer={sx:x,sy:y,x,y,hit,moved:false,scroll:this.scroll};this.pressed=hit?hit.id:null;if(!hit&&!this.modal&&this.scene==='result'&&Result.nudge(this,x,y)){this.audio.play('tap');return;}if(hit||this.modal||this.scene!=='game'||this.game.stage)return;const from=Board.cell(this,x,y);if(from<0||this.game.visual.board[from]<0)return;const state=this.game.visual,group=Rules.groups(state.board,state.hidden).find(g=>g.includes(from));
+  down(px,py){
+    const x=px/this.scale,y=py/this.scale;
+    this.audio.unlock();
+    const hit=this.findHit(x,y);
+    this.pointer={sx:x,sy:y,x,y,hit,moved:false,scroll:this.scroll};this.pressed=hit?hit.id:null;
+    if(!hit&&!this.modal&&this.scene==='result'&&Result.nudge(this,x,y)){this.audio.play('tap');return;}
+    if(hit||this.modal||this.scene!=='game')return;
+    const g=this.game,from=Board.cell(this,x,y),state=g.visual;
+    if(from<0||state.board[from]<0)return;
+    const group=Rules.groups(state.board,state.hidden).find(indices=>indices.includes(from));
     const pin=group.map(i=>state.board[i]).find(token=>state.pinned?.includes(token));
     if(pin!==undefined){this.blockedPin(pin);return;}
-    this.audio.play('pickup');this.game.drag={from,sx:x,sy:y,x,y,active:false,group};}
-  move(px,py){if(!this.pointer)return;const x=px/this.scale,y=py/this.scale,p=this.pointer;p.x=x;p.y=y;if(Math.hypot(x-p.sx,y-p.sy)>7)p.moved=true;if(this.game&&this.game.drag){const d=this.game.drag;d.x=x;d.y=y;d.active=p.moved;}else if(p.moved&&this.maxScroll&&!this.modal){this.scroll=Math.max(0,Math.min(this.maxScroll,p.scroll+p.sy-y));this.pressed=null;}}
-  up(px,py){if(!this.pointer)return;const p=this.pointer,x=px/this.scale,y=py/this.scale;this.pointer=null;this.pressed=null;if(this.game&&this.game.drag){const d=this.game.drag;this.game.drag=null;if(d.active){this.game.dragRelease={from:d.from,group:d.group.slice(),dx:x-d.sx,dy:y-d.sy,at:this.now};const target=Board.cell(this,x,y);if(target<0)this.edgeMove(d.from,target);else if(target!==d.from)this.playMove(d.from,target);}return;}if(!p.moved&&p.hit&&this.findHit(x,y)?.id===p.hit.id){this.audio.play('tap');p.hit.fn();}}
+    if(g.stage){
+      // 在余下每一步都留在原地、且不会合组或拆组的碎片才可提前按住。
+      for(const {after} of [g.stage.event,...g.stages]){
+        if(group.some(i=>state.board[i]!==after.board[i]))return;
+        const next=Rules.groups(after.board,after.hidden).find(indices=>indices.includes(from));
+        if(next.length!==group.length||group.some(i=>!next.includes(i)))return;
+      }
+    }
+    this.pointer.pending={from,group};
+    if(!g.stage)this.pickupPending();
+  }
+  pickupPending(){
+    const p=this.pointer;
+    if(!p?.pending||this.modal)return;
+    this.audio.play('pickup');
+    this.game.drag={...p.pending,sx:p.sx,sy:p.sy,x:p.x,y:p.y,active:p.moved};
+    p.pending=null;
+  }
+  move(px,py){
+    const p=this.pointer;if(!p)return;
+    const x=px/this.scale,y=py/this.scale;p.x=x;p.y=y;
+    if(Math.hypot(x-p.sx,y-p.sy)>7)p.moved=true;
+    const g=this.game;
+    // 只有成画收尾可以让位给下一拖，仍在掉落或翻牌时不提交动作。
+    if(p.pending&&p.moved&&g.stage?.event.type==='complete'&&!g.stages.length)this.landed(g.stage);
+    if(g?.drag){const d=g.drag;d.x=x;d.y=y;d.active=p.moved;}
+    else if(p.moved&&this.maxScroll&&!this.modal){this.scroll=Math.max(0,Math.min(this.maxScroll,p.scroll+p.sy-y));this.pressed=null;}
+  }
+  up(px,py){
+    if(!this.pointer)return;
+    const p=this.pointer,x=px/this.scale,y=py/this.scale;
+    this.pointer=null;this.pressed=null;
+    if(this.game?.drag){
+      const d=this.game.drag;this.game.drag=null;
+      if(d.active){
+        this.game.dragRelease={from:d.from,group:d.group.slice(),dx:x-d.sx,dy:y-d.sy,at:this.now};
+        const target=Board.cell(this,x,y);
+        if(target<0)this.edgeMove(d.from,target);
+        else if(target!==d.from)this.playMove(d.from,target);
+      }
+      return;
+    }
+    if(!p.hit||this.findHit(x,y)?.id!==p.hit.id)return;
+    if(!p.moved||p.hit.id==='cover'&&x<p.sx-8){
+      this.audio.play(p.hit.id==='cover'?'merge':'tap');p.hit.fn();
+    }
+  }
   cancel(){if(this.releaseInput)this.releaseInput();this.pointer=null;this.pressed=null;if(this.game)this.game.drag=null;}
   frame(timestamp){requestAnimationFrame(this.frame);if(!this.visible)return;const dt=this.lastFrame?Math.min(.04,(timestamp-this.lastFrame)/1000):0;this.lastFrame=timestamp;this.now+=dt;
     if(this.game&&this.scene==='game'&&this.modal?.type!=='pause'&&this.modal?.type!=='mechanic-tutorial'){const g=this.game;g.fusions.forEach(f=>f.t+=dt);g.fusions=g.fusions.filter(f=>f.t<.7);if(g.stage){g.stage.t+=dt;if(g.stage.t>=g.stage.duration)this.landed(g.stage);}}

@@ -28,6 +28,7 @@ function homeLayout(app){
 function homeArt(app,c,ids,layout){
   const id=ids[0];
   const {artTop,artBottom}=layout,h=Math.min(278,Math.max(70,artBottom-artTop-13)),w=h*.78,cy=(artTop+artBottom)/2;
+  app.hit('cover',192-w*.75,cy-h/2,w*1.5,h+18,()=>playCurrent(app));
   c.save();c.translate(192,cy);
   U.frame(c,app.assets.get(ids[1]),-w*.76,-h*.40,w*.72,h*.80,-.17);
   U.frame(c,app.assets.get(ids[2]),w*.03,-h*.37,w*.70,h*.78,.17);
@@ -38,7 +39,9 @@ function homeArt(app,c,ids,layout){
     source.y=Math.max(0,Math.min(image.height-source.h,image.height*(photoFocus[id]||.5)-source.h/2));
     U.box(c,x-3,y-3,w+6,h+6,'#fff8e4',12,'#e5dbc0');
     c.save();c.setLineDash([4,4]);U.box(c,x+tw+2,y+th+2,tw-4,th-4,'rgba(218,225,204,.42)',6,'rgba(148,142,114,.5)');c.restore();
-    const liftT=app.data.settings.reduceMotion?1:U.backOut(U.clamp((app.now-(app.sceneAt??(app.now-1)))/.34),1.05);
+    const age=app.now-app.sceneAt,quiet=app.data.settings.reduceMotion;
+    const p=app.pointer?.hit?.id==='cover'?app.pointer:null;
+    const liftT=p?U.clamp(.85+(p.x-p.sx)/26):quiet?1:U.backOut(age/.34,1.05)+.09*Math.sin(age*2.8);
     for(let i=0;i<4;i++){
       const col=i%2,row=Math.floor(i/2),float=i===3;
       c.save();c.translate(x+(col+.5)*tw,y+(row+.5)*th);
@@ -54,7 +57,10 @@ function homeArt(app,c,ids,layout){
       c.drawImage(image,source.x+col*source.w/2,source.y+row*source.h/2,source.w/2,source.h/2,-tw/2,-th/2,tw,th);
       c.restore();
     }
-    U.sparkle(c,tw+19,3,4.5,'#f8c76d');U.sparkle(c,tw+25,-6,2.4,'#fff5c8');
+    if(liftT>.5){
+      U.sparkle(c,tw+19,3,quiet?4.5:4.5+1.3*Math.sin(age*3),'#f8c76d');
+      U.sparkle(c,tw+25,-6,2.4,'#fff5c8');
+    }
   }
   c.restore();
 }
@@ -78,7 +84,12 @@ function home(app,c){
     U.text(c,partial?'云端已清除，本机清理失败 · 重试':'进度未保存 · 重试保存',195,cy,13,'#873e31','center');
     app.hit('retry-local-save',37,cy-18,316,36,()=>partial?app.retryLocalDelete():app.save());
   }
-  U.button(c,app,'play',(saved?'继续':'开始')+'第 '+session.index+' 关',cta.x,cta.y,cta.w,cta.h,()=>playCurrent(app));
+  const first=!saved&&session.index===1;
+  const artSpace=layout.artBottom-layout.artTop;
+  if(first&&!app.storageFailed&&artSpace>350){
+    hudText(c,'拖动一角，同时拼好两张照片',195,cta.y-(artSpace<400?27:40),16,P.ink,'center');
+  }
+  U.button(c,app,'play',first?'开始拼图':(saved?'继续':'开始')+'第 '+session.index+' 关',cta.x,cta.y,cta.w,cta.h,()=>playCurrent(app));
   const shortcuts=[['home-ranks','闯关榜',()=>app.showLeaderboard()],['home-profile','我的',()=>app.navigate('profile')]];
   shortcuts.forEach(([id,label,fn],i)=>{
     const x=74+i*128;
@@ -122,12 +133,41 @@ function hudText(c,value,x,y,size,color,align='center',weight=700){
   c.save();c.shadowColor='rgba(255,253,242,.92)';c.shadowBlur=5;
   U.text(c,value,x,y,size,color,align,weight);c.restore();
 }
+function gameTitle(app,c,g,b,y){
+  const combo=g.combo;
+  if(combo&&app.now-combo.at<1.1){
+    const {cascade,count}=combo;
+    const label=cascade?'落下连拼 ×'+count:count===2?'一拖双拼':'一拖拼好 '+count+' 张';
+    U.box(c,135,y-15,116,30,cascade?'#d8f6e9':'#fff0b9',15,cascade?'#75af94':'#dea84e');
+    U.text(c,label,193,y,16,cascade?'#155e4b':'#814317','center',800);
+    return;
+  }
+  const n=g.level.id,age=app.now-app.sceneAt;
+  let cue='';
+  if(!g.stage&&!g.drag&&!app.toast){
+    if(g.groupGuide&&app.now-g.groupGuide.at<2.5)cue='连好的碎片可以一起拖';
+    else if(!g.moves.length){
+      if(n===1)cue='把海岸拖回灯塔下方';
+      if(g.level.session.version===4&&n===3)cue='拼好风筝，看看石榴落在哪里';
+      if(g.level.session.version===4&&n===6)cue='有牌的列会自动补片';
+    }
+  }
+  const gap=(b.hasDeck?b.deckY:b.y)-y;
+  if(cue&&gap>=66){
+    hudText(c,cue,195,y+gap*.58,15,P.ink,'center');
+  }else if(cue&&b.hasDeck&&n===6){
+    hudText(c,cue,b.x+b.w*3,b.deckY+b.backHeight/2,13,P.ink,'center');
+  }else if(cue&&(g.groupGuide||age<3)){
+    const short=g.groupGuide?'试试整组拖动':n===1?'拖动交换':'先拼风筝';
+    hudText(c,short,193,y,17,P.ink,'center');return;
+  }
+  hudText(c,'第 '+n+' 关',193,y,20,P.ink,'center',700);
+}
 function game(app,c){
   const g=app.game,y=app.top+23,b=B.layout(app),quiet=!!app.data?.settings?.reduceMotion;
-  const clock=U.time(app.elapsed())+' · '+g.moves.length+' 步';
-  hudText(c,clock,18,app.storageFailed?y-6:y,app.storageFailed?13:14,P.ink,'left',600);
-  if(app.storageFailed)hudText(c,'进度未保存',18,y+9,13,'#803024','left',700);
-  hudText(c,'第 '+g.level.id+' 关',193,y,20,P.ink,'center',700);
+  hudText(c,g.moves.length+' 步',18,y-8,16,P.ink,'left');
+  hudText(c,app.storageFailed?'进度未保存':'三星 ≤ '+g.level.goldMoves+' 步',18,y+10,13,app.storageFailed?'#803024':P.muted,'left',600);
+  gameTitle(app,c,g,b,y);
   const bump=g.counterBump&&!quiet?U.clamp((app.now-g.counterBump.at)/.28):1;
   const pop=bump<1?1+.28*Math.max(0,U.spring(bump,1.4,4.5)):1;
   c.save();c.translate(303,y);
@@ -136,7 +176,8 @@ function game(app,c){
     c.strokeStyle='rgba(230,176,56,'+((1-bump)*.62)+')';c.lineWidth=2.2;c.stroke();
   }
   c.scale(pop,pop);
-  hudText(c,g.visual.completed.length+'/'+g.level.photoIds.length,0,0,16,bump<.55?'#9b5b18':P.ink,'center',700);
+  const shown=g.stage?.event.type==='complete'?g.stage.event.after:g.visual;
+  hudText(c,shown.completed.length+'/'+g.level.photoIds.length,0,0,16,bump<.55?'#9b5b18':P.ink,'center',700);
   c.restore();
   U.control(c,app,'pause','pause',361,y,37,()=>openModal(app,{type:'pause'}));
   B.draw(app,c);
@@ -147,7 +188,7 @@ function game(app,c){
     if(notice.key==='edge')Tutorial.markEdgeShown(g);
   }
   const focusing=!quiet&&!app.modal&&(g.drag?.active||g.stage?.event?.type==='complete');
-  const buttons=[['hint','hint','提示',()=>app.hint()],['game-photos','album','原图',()=>openModal(app,{type:'photos',photoIds:g.level.photoIds})],['garden-tools','leaf','花园工具',()=>{if(!g.stage)openModal(app,{type:'garden-tools'});}]];
+  const buttons=[['hint','hint',g.hint?.outlineOnly?'看方向':'提示',()=>app.hint()],['game-photos','album','原图',()=>openModal(app,{type:'photos',photoIds:g.level.photoIds})],['garden-tools','leaf','花园工具',()=>{if(!g.stage)openModal(app,{type:'garden-tools'});}]];
   buttons.forEach(([id,icon,label,fn],i)=>{
     const width=112,x=17+i*122,y=b.footerY-19;
     const disabled=id==='garden-tools'&&g.stage;

@@ -2,11 +2,15 @@
 
 生成器调用 `require('./game/src/photo-path').photoPath(id)` 即可得到分包名和相对 `game/` 的 JPEG 路径。照片编号永久对应同一幅作品，旧存档会用编号恢复画册。
 
-| 照片 ID | 运行时路径范围 | 所在包 |
+首关的 `photo-13`、`photo-25`、`photo-37` 与第 21、23、24 关首次使用的 `photo-10`、`photo-11`、`photo-12` 对调目录。首关四张照片都在主包，无需下载相册分包。每个文件名仍为 `photo-编号.jpg`。
+
+| 照片编号 | 运行时目录 | 所在包 |
 | --- | --- | --- |
-| `photo-01` 至 `photo-12` | `assets/photos/photo-01.jpg` 至 `assets/photos/photo-12.jpg` | 主包 |
-| `photo-13` 至 `photo-24` | `packs/album-02/photo-13.jpg` 至 `packs/album-02/photo-24.jpg` | `album-02` |
-| `photo-97` 至 `photo-108` | `packs/album-09/photo-97.jpg` 至 `packs/album-09/photo-108.jpg` | `album-09` |
+| 01–09、13、25、37 | `assets/photos/` | 主包 |
+| 10、14–24 | `packs/album-02/` | `album-02` |
+| 11、26–36 | `packs/album-03/` | `album-03` |
+| 12、38–48 | `packs/album-04/` | `album-04` |
+| 49–108，每 12 张一包 | `packs/album-05/` 至 `packs/album-09/` | `album-05` 至 `album-09` |
 
 每十二张照片一包。将新原画导出为 2:3 的 JPEG，按上表写入目录，并在照片目录表及对应关卡中使用同一个 ID。运行 `npm run build` 将根据实际照片目录更新 `game/game.json` 的普通分包声明，写入目录入口 `game.js`，再将 JPEG 按原路径复制到 `artifacts/web/packs/`。微信开发者工具继续导入项目根目录。
 
