@@ -77,6 +77,17 @@ function drawPhotos(slot,count){
   }
   return selected;
 }
+// 每九个位置换四张，其余原图留在原处，旧半局续玩也能避开近七关。
+const additions=Array.from({length:60},(_,i)=>'photo-'+(109+i%5*12+Math.floor(i/5)));
+const replacements=Array.from({length:9},(_,shift)=>[0,2,4,6].map(i=>(i+shift)%9).sort());
+function expandedPhoto(id,slot){
+  // 每组轮换替换位置，下一轮同组再右移一位，让上一轮被替换的旧题材全部回来。
+  const cycle=Math.floor(slot/108),block=Math.floor(slot%108/36);
+  const position=replacements[(cycle+block)%9].indexOf(slot%9);
+  if(position<0)return id;
+  const order=Math.floor(slot/9)*4+position;
+  return additions[order%additions.length];
+}
 function dealAt(index,version){
   if(!Number.isSafeInteger(index)||index<1||!Number.isSafeInteger(index*8))throw new RangeError('关号无效');
   const i=index-1;
@@ -104,7 +115,8 @@ function dealAt(index,version){
 }
 function storySession(index,version=STORY_VERSION){
   const {templateId,slot,seed,opening}=dealAt(index,version);
-  const photoIds=opening?.extra?drawPhotos(slot,4).concat(opening.extra):drawPhotos(slot,counts[templateId]);
+  let photoIds=opening?.extra?drawPhotos(slot,4).concat(opening.extra):drawPhotos(slot,counts[templateId]);
+  if(version===4&&index>10)photoIds=photoIds.map((id,i)=>expandedPhoto(id,slot+i));
   return {mode:'story',version,generatorVersion:GENERATOR_VERSION,index,templateId,seed,photoIds};
 }
 function buildLevel(session){
@@ -112,7 +124,7 @@ function buildLevel(session){
   const {index,version,templateId,seed,photoIds}=session;
   const deal=dealAt(index,version);
   if(deal.templateId!==templateId||deal.seed!==seed||!Array.isArray(photoIds)||photoIds.length!==counts[templateId]||
-     new Set(photoIds).size!==photoIds.length||!photoIds.every(id=>photos.includes(id)))throw new RangeError('关卡存档与编排不一致');
+     new Set(photoIds).size!==photoIds.length||!photoIds.every(id=>photos.includes(id)||version===4&&additions.includes(id)))throw new RangeError('关卡存档与编排不一致');
   const generated=generateLevel({templateId,seed,photoIds,generatorVersion:session.generatorVersion});
   if(deal.opening){
     generated.board=deal.opening.board.slice();

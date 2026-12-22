@@ -21,21 +21,17 @@ function walk(level){
   return {moves,turns};
 }
 
-test('新版百关按提示可完整重放，保留首两关、第八关和第十一关起的原编排',()=>{
+test('新版百关按提示可完整重放，保留首两关、第八关和第十一关起的棋面与预算',()=>{
   assert.equal(Journey.STORY_VERSION,4);
-  const themes=new Map(photos.map(p=>[p.id,p.theme])),last=new Map();
   for(let i=1;i<=101;i++){
     const level=levelAt(i);
     assert.equal(level.version,5);
     assert.equal(level.session.version,4);
     if(i<=2||i===8||i>=11){
       const old=levelAt(i,3);
-      assert.deepEqual(level,{...old,session:{...old.session,version:4}});
-    }
-    assert.equal(new Set(level.photoIds.map(id=>themes.get(id))).size,level.photoIds.length);
-    for(const id of level.photoIds){
-      assert.ok(themes.has(id)&&(!last.has(id)||i-last.get(id)>7),id+' 第 '+i+' 关');
-      last.set(id,i);
+      const session={...old.session,version:4,photoIds:level.photoIds};
+      const featuredPhotoId=level.photoIds[old.photoIds.indexOf(old.featuredPhotoId)];
+      assert.deepEqual(level,{...old,session,photoIds:level.photoIds,featuredPhotoId});
     }
     const groups=Rules.groups(level.board,level.hiddenTokens);
     assert.ok(groups.every(group=>group.length<4));
@@ -47,6 +43,47 @@ test('新版百关按提示可完整重放，保留首两关、第八关和第�
     assert.equal(level.parMoves,Math.ceil(moves.length*1.6));
     assert.ok(replay(level,moves).solved);
   }
+});
+
+test('前十关图片不变，第十一关起轮换十四个题材，百关以后仍覆盖全图库',()=>{
+  const themes=new Map(photos.map(p=>[p.id,p.theme])),last=new Map(),early=new Set(),late=new Set(),lastTheme=new Map();
+  assert.equal(new Set(themes.values()).size,14);
+  for(let i=1;i<=200;i++){
+    const {photoIds}=Journey.storySession(i);
+    if(i<=10){
+      const extra=i===6?['photo-34','photo-105']:i===7?['photo-33','photo-45']:[];
+      assert.deepEqual(photoIds,Journey.storySession(i,3).photoIds.concat(extra));
+    }
+    if(i===11)assert.ok(photoIds.some(id=>Number(id.slice(6))>108));
+    assert.equal(new Set(photoIds.map(id=>themes.get(id))).size,photoIds.length);
+    for(const id of photoIds){
+      assert.ok(themes.has(id)&&(!last.has(id)||i-last.get(id)>7),id+' 第 '+i+' 关');
+      last.set(id,i);
+      if(i<=40)early.add(id);
+      if(i>100)late.add(id);
+      lastTheme.set(themes.get(id),i);
+    }
+    if(i>=107)assert.ok([...lastTheme.values()].every(index=>i-index<7),'后段连续七关须覆盖所有题材');
+    // 扩容前的 v4 从第十一关起与 v3 同图，计入历史以覆盖任意一关升级续玩。
+    if(i>=11)for(const id of Journey.storySession(i,3).photoIds)last.set(id,i);
+  }
+  assert.equal(early.size,168);
+  assert.equal(late.size,168);
+});
+
+test('旧版图库轮换和已存的 v4 半局照片保留，与新图共用同一份操作凭证',()=>{
+  assert.deepEqual(Journey.storySession(60,1).photoIds,
+    ['photo-93','photo-107','photo-23','photo-34','photo-48','photo-12','photo-60','photo-72']);
+  assert.deepEqual(Journey.storySession(101,3).photoIds,
+    ['photo-28','photo-37','photo-01','photo-50','photo-62','photo-74']);
+  const session={mode:'story',version:4,generatorVersion:1,index:25,templateId:13,seed:'main3/25/1',
+    photoIds:['photo-72','photo-84','photo-96','photo-108','photo-13','photo-26']};
+  const saved=Journey.buildLevel(session),current=levelAt(25);
+  assert.deepEqual(saved.photoIds,session.photoIds);
+  assert.notDeepEqual(current.photoIds,saved.photoIds);
+  assert.deepEqual(replay(saved,movesOf([[4,9],[11,13]])).state.board,
+    [9,22,4,5,12,13,-1,8,15,21,-1,6,14,11,10,7]);
+  assert.ok(replay(current,walk(saved).moves,[{id:'snap',at:0}]).solved);
 });
 
 test('风筝落下连拼、左右列补牌、搬组、主动双拼和短收尾均能触发',()=>{

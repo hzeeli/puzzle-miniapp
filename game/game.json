@@ -39,6 +39,26 @@
     {
       "name": "album-09",
       "root": "packs/album-09/"
+    },
+    {
+      "name": "album-10",
+      "root": "packs/album-10/"
+    },
+    {
+      "name": "album-11",
+      "root": "packs/album-11/"
+    },
+    {
+      "name": "album-12",
+      "root": "packs/album-12/"
+    },
+    {
+      "name": "album-13",
+      "root": "packs/album-13/"
+    },
+    {
+      "name": "album-14",
+      "root": "packs/album-14/"
     }
   ]
 }
